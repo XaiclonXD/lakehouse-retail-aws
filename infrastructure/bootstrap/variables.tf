@@ -25,6 +25,18 @@ variable "github_owner" {
   default     = "XaiclonXD"
 }
 
+variable "github_owner_id" {
+  description = "ID numérico del dueño en GitHub (aparece en el claim sub del token OIDC)"
+  type        = string
+  default     = "179616274"
+}
+
+variable "github_repo_id" {
+  description = "ID numérico del repositorio en GitHub (aparece en el claim sub del token OIDC)"
+  type        = string
+  default     = "1477066888"
+}
+
 variable "team_members" {
   description = "Usuarios IAM de los integrantes (en terraform.tfvars, que no se sube a Git)"
   type        = list(string)

@@ -38,6 +38,23 @@ data "aws_caller_identity" "current" {}
 locals {
   state_bucket = "${var.project}-tfstate-${data.aws_caller_identity.current.account_id}"
   github_repo  = "${var.github_owner}/${var.github_repo}"
+
+  # GitHub firma el claim "sub" con los IDs inmutables del dueño y del repo
+  # (repo:Dueño@ID/Repo@ID:...). Se acepta también el formato clásico (repo:Dueño/Repo:...).
+  github_subject_prefixes = [
+    "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repo}@${var.github_repo_id}",
+    "repo:${local.github_repo}",
+  ]
+  github_subject_suffixes = [
+    "environment:dev",
+    "environment:prod",
+    "pull_request",
+    "ref:refs/heads/main",
+    "ref:refs/heads/dev",
+  ]
+  github_subjects = [
+    for pair in setproduct(local.github_subject_prefixes, local.github_subject_suffixes) : "${pair[0]}:${pair[1]}"
+  ]
 }
 
 # ---------------------------------------------------------------------------
@@ -125,15 +142,9 @@ data "aws_iam_policy_document" "github_trust" {
     #   - pull_request -> jobs de plan en los PR.
     #   - ref main / dev -> jobs sin environment en esas ramas.
     condition {
-      test     = "StringLike"
+      test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values = [
-        "repo:${local.github_repo}:environment:dev",
-        "repo:${local.github_repo}:environment:prod",
-        "repo:${local.github_repo}:pull_request",
-        "repo:${local.github_repo}:ref:refs/heads/main",
-        "repo:${local.github_repo}:ref:refs/heads/dev",
-      ]
+      values   = local.github_subjects
     }
   }
 }
