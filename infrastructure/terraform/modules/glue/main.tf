@@ -48,8 +48,8 @@ resource "aws_glue_job" "job" {
   glue_version      = "6.0"
   worker_type       = "G.1X"
   number_of_workers = 2
-  max_retries       = 0 # retried by Step Functions: a .sync task only follows the first Glue run
-  timeout           = 60
+  max_retries       = 0  # retried by Step Functions: a .sync task only follows the first Glue run
+  timeout           = 30 # minutos; un job colgado no puede quemar más de 2 DPU x 30 min
 
   command {
     script_location = "s3://${var.scripts_bucket}/glue/jobs/${each.key}.py"
@@ -62,9 +62,7 @@ resource "aws_glue_job" "job" {
 
   default_arguments = merge({
     "--enable-metrics"                   = "true"
-    "--enable-observability-metrics"     = "true"
     "--enable-continuous-cloudwatch-log" = "true"
-    "--enable-job-insights"              = "true"
   }, lookup(local.job_arguments, each.key, {}))
 
   tags = var.tags

@@ -11,7 +11,8 @@ terraform {
   }
 }
 
-# Budgets is a global service; us-east-1 is its home region.
+# Región de origen de la cuenta: la SCP del plan gratuito bloquea los servicios regionales
+# fuera de ella. Budgets e IAM son globales y funcionan desde aquí igual.
 provider "aws" {
-  region = "us-east-1"
+  region = var.region
 }

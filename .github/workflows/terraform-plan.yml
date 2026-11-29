@@ -15,6 +15,7 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     env:
+      TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }} # variable del repositorio (Settings > Variables)
       ENV: ${{ github.base_ref == 'main' && 'prod' || 'dev' }}
     defaults:
       run:
@@ -24,8 +25,8 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: arn:aws:iam::009377924228:role/didier-lakehouse-github-actions
-          aws-region: us-east-1
+          role-to-assume: arn:aws:iam::696397267454:role/lakehouse-retail-github-actions
+          aws-region: us-east-2
 
       - uses: hashicorp/setup-terraform@v4
         with:
@@ -42,7 +43,7 @@ jobs:
       # PRs get no environment secrets, so read the Neon secret Terraform already stored. Masked: public logs
       - name: Neon JDBC URL from Secrets Manager
         run: |
-          url=$(aws secretsmanager get-secret-value --secret-id "didier-lakehouse/$ENV/neon-db" --query SecretString --output text \
+          url=$(aws secretsmanager get-secret-value --secret-id "lakehouse-retail/$ENV/neon-db" --query SecretString --output text \
             | jq -r '"jdbc:postgresql://\(.host):\(.port)/\(.dbname)?sslmode=require"')
           echo "::add-mask::$url"
           echo "TF_VAR_neon_jdbc_url=$url" >> "$GITHUB_ENV"

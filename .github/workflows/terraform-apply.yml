@@ -29,8 +29,8 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6
         with:
-          role-to-assume: arn:aws:iam::009377924228:role/didier-lakehouse-github-actions
-          aws-region: us-east-1
+          role-to-assume: arn:aws:iam::696397267454:role/lakehouse-retail-github-actions
+          aws-region: us-east-2
 
       - uses: hashicorp/setup-terraform@v4
         with:
@@ -56,6 +56,7 @@ jobs:
         env:
           TF_VAR_neon_db_credentials: ${{ secrets.NEON_DB_CREDENTIALS }} # GitHub environment secrets
           TF_VAR_gcp_service_account_key: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
+          TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }} # variable del repositorio (Settings > Variables)
 
 
       # Glue reads its scripts from S3; Lambda zips are uploaded by terraform apply itself
