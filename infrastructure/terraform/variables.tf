@@ -65,3 +65,11 @@ variable "alert_email" {
   type        = string
   sensitive   = true # el plan se publica como comentario en los PR de un repo público
 }
+
+# Network for the Glue connection "Test connection" (network.tf). Billed while true:
+# NAT Gateway + public IPv4 ~0.05 USD/h. Keep false except while demonstrating the test.
+variable "enable_glue_vpc" {
+  description = "Create the VPC + NAT so the Glue connection test can run (costs ~0.05 USD/h while true)"
+  type        = bool
+  default     = false
+}

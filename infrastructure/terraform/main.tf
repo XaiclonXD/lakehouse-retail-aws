@@ -159,6 +159,17 @@ resource "aws_glue_connection" "neon" {
     SECRET_ID           = aws_secretsmanager_secret.neon_db.name
   }
 
+  # Only while enable_glue_vpc = true (see network.tf): gives the connection a subnet so the
+  # console "Test connection" can run. The jobs do not attach the connection, so they are unaffected.
+  dynamic "physical_connection_requirements" {
+    for_each = var.enable_glue_vpc ? [1] : []
+    content {
+      availability_zone      = aws_subnet.glue_private[0].availability_zone
+      subnet_id              = aws_subnet.glue_private[0].id
+      security_group_id_list = [aws_security_group.glue[0].id]
+    }
+  }
+
   tags = local.tags
 }
 
