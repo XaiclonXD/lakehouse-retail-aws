@@ -7,7 +7,10 @@ cursor. The cursor only moves after every copy succeeded, so a failed run is ret
 
 Drive access uses the service account key in Secrets Manager; the Drive folders must be
 shared with that service account's email. Invoke with {"lotes": ["lote_02"]} to ingest
-other lotes; the default comes from the LOTES env var. Step Functions also sends {"run_id"}.
+other lotes; the default comes from the LOTES env var. {"full_refresh": true} copies the
+requested lotes whole again. Step Functions also sends {"run_id"}.
+
+Each lote lands in its own partition: landing/lotes/lote=<lote>/<file>.
 """
 import json
 import os
@@ -108,6 +111,21 @@ def sync(session, cursor, folders, full_folders):
     return copied, next_cursor
 
 
+def lote_prefixes(lote_ids, lotes):
+    """{Drive folder id: landing prefix}, one Hive-style partition per lote
+    (landing/lotes/lote=lote_02/), so later layers know which lote each file came from."""
+    return {lote_ids[lote]: f"landing/lotes/lote={lote}/" for lote in lotes}
+
+
+def full_copy_lotes(lotes, synced_lotes, full_refresh):
+    """Lotes to copy whole. A lote added after the cursor exists has no "changes" for its old
+    files, so it is copied whole; full_refresh re-copies every requested lote (e.g. after the
+    landing layout changes), without touching the stored cursor."""
+    if full_refresh:
+        return list(lotes)
+    return [lote for lote in lotes if lote not in synced_lotes]
+
+
 def save_state(table, state, cursor, lotes, run_id, now):
     """Writes the new cursor only if no other run moved it since we read it."""
     item = {
@@ -149,9 +167,9 @@ def handler(event, context):
         raise ValueError(f"lotes {missing} not found in Drive; available: {sorted(lote_ids)}")
 
     folders = {os.environ["CATALOG_FOLDER_ID"]: "landing/catalogos/"}
-    folders.update({lote_ids[lote]: "landing/lotes/" for lote in lotes})  # files only, not the lote folder
-    # A lote added to LOTES after the cursor exists has no "changes" for its old files: copy it whole
-    new_lotes = [lote_ids[lote] for lote in lotes if lote not in state.get("synced_lotes", [])]
+    folders.update(lote_prefixes(lote_ids, lotes))
+    full = full_copy_lotes(lotes, state.get("synced_lotes", []), bool(event.get("full_refresh")))
+    new_lotes = [lote_ids[lote] for lote in full]
 
     copied, cursor = sync(session, state.get("cursor_value"), folders, new_lotes)
     save_state(table, state, cursor, lotes, event.get("run_id"),

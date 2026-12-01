@@ -37,7 +37,7 @@ resource "aws_lambda_function" "ingest_drive" {
       STATE_TABLE       = aws_dynamodb_table.pipeline_state.name
       CATALOG_FOLDER_ID = local.drive_folders.catalogos
       LOTES_FOLDER_ID   = local.drive_folders.lotes
-      LOTES             = "lote_01" # comma-separated; add lote_02,lote_03 later
+      LOTES             = "lote_01,lote_02" # comma-separated; lote_03 arrives on demo day (pass it in the execution input)
     }
   }
 

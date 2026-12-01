@@ -95,7 +95,9 @@
               "Arguments": {
                 "FunctionName": "${ingest_drive_arn}",
                 "Payload": {
-                  "run_id": "{% $states.context.Execution.Name %}"
+                  "run_id": "{% $states.context.Execution.Name %}",
+                  "lotes": "{% $exists($states.context.Execution.Input.lotes) ? $states.context.Execution.Input.lotes : null %}",
+                  "full_refresh": "{% $exists($states.context.Execution.Input.full_refresh) ? $states.context.Execution.Input.full_refresh : false %}"
                 }
               },
               "Retry": [
