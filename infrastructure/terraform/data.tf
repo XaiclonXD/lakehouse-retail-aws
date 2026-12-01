@@ -1,12 +1,22 @@
-# Trust policy: only the AWS Glue service can assume the role
+# Trust policy: only the AWS Glue service of THIS account can assume the role.
+# sts:TagSession: newer Glue features (e.g. the connection "Test connection") tag the session
+# when they assume the role. aws:SourceAccount guards against the confused-deputy problem.
+data "aws_caller_identity" "current" {}
+
 data "aws_iam_policy_document" "glue_assume_role" {
   statement {
     effect  = "Allow"
-    actions = ["sts:AssumeRole"]
+    actions = ["sts:AssumeRole", "sts:TagSession"]
 
     principals {
       type        = "Service"
       identifiers = ["glue.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
     }
   }
 }
