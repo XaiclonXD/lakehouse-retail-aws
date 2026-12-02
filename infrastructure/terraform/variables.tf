@@ -73,3 +73,15 @@ variable "enable_glue_vpc" {
   type        = bool
   default     = false
 }
+
+# CORS for the dashboard API. Only these origins can call it from a browser; never "*".
+# An origin is scheme + host (no path, no trailing slash). Override per environment in terraform.tfvars
+# if prod gets its own dashboard domain.
+variable "api_allowed_origins" {
+  description = "Origins allowed to call the dashboard API from a browser"
+  type        = list(string)
+  default = [
+    "http://localhost:3000",         # local development
+    "https://ceiba-zeta.vercel.app", # dashboard on Vercel
+  ]
+}
