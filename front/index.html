@@ -69,7 +69,7 @@ footer{padding:0 clamp(14px,3vw,32px) 24px}
 <body>
 <header>
   <h1>Ventas de la cadena · Colombia</h1>
-  <div class="note"><b>Datos de ejemplo.</b> Se reemplazan por la API (API Gateway) cuando esté lista.</div>
+  <div class="note" id="aviso"></div>
 </header>
 <div class="filters" role="group" aria-label="Filtros">
   <label>Periodo<select id="f-mes"></select></label>
@@ -173,7 +173,7 @@ function ahora(){
   return{dom:d==="Sun",h,dia:d};
 }
 function render(){
-  const c=calc(), app=$("#app");
+  const c=calc(), app=$("#app"); aplicarApi(c);
   if(!c.tiendas.length){app.innerHTML=`<section class="s12" style="grid-column:span 12"><h2>Sin resultados</h2><p class="sub">Ninguna tienda cumple esos filtros. Cambia el departamento o el formato para ver datos.</p></section>`;return}
   const sorted=[...c.tiendas].sort((a,b)=>st.rank==="total"?b.venta-a.venta:b.venta/b.m2-a.venta/a.m2);
   const mx=st.rank==="total"?sorted[0].venta:sorted[0].venta/sorted[0].m2;
@@ -205,7 +205,7 @@ function render(){
   const cats=donut(CATS.map((x,i)=>({n:x[0],v:x[1],c:PAL[i]})),money(c.total),"por categoría");
   const marcas=MARCAS.map(x=>bar(x[0],x[1]/.19,pct(x[1]),x[2]?"a":"")).join("");
   const propia=MARCAS.filter(x=>x[2]).reduce((s,x)=>s+x[1],0)+.11;
-  const ratio=c.total/c.tiendas.reduce((s,t)=>s+t.meta,0),gaugeSvg=gauge(ratio),trendSvg=trend(c.tiendas),scatSvg=scatter(c.tiendas);
+  const ratio=(api&&api.cumplimiento.razon!=null)?api.cumplimiento.razon:c.total/c.tiendas.reduce((s,t)=>s+t.meta,0),gaugeSvg=gauge(ratio),trendSvg=trend(c.tiendas),scatSvg=scatter(c.tiendas);
   const fm=c.ms.reduce((a,m)=>a+m[2],0),cs=st.can==="all"?1:CANALES[st.can],allT=T.filter(t=>(st.zona==="all"||t.zona===st.zona)&&(st.fmt==="all"||t.fmt===st.fmt));
   const depV={},munV={};allT.forEach(t=>{const v=t.base*fm*cs;depV[t.dep]=(depV[t.dep]||0)+v;const k=t.dep+"|"+t.mun;munV[k]=(munV[k]||0)+v});
   const dmx=Math.max(1,...Object.values(depV)),mmx=Math.max(1,...Object.values(munV));
@@ -240,15 +240,50 @@ function render(){
   app.querySelectorAll("[data-fest]").forEach(b=>b.onclick=()=>{st.fest=b.dataset.fest;render()});
   const ft=$("#f-t");if(ft)ft.onchange=e=>{st.tienda=e.target.value;render()};
 }
+
+const API_URL="https://evnpghy3ak.execute-api.us-east-2.amazonaws.com";
+// Códigos DANE (2 dígitos, como texto) de los departamentos del prototipo
+const DANE={"Antioquia":"05","Atlántico":"08","Bogotá D.C.":"11","Bolívar":"13","Norte de Santander":"54","Santander":"68","Valle del Cauca":"76"};
+let api=null, ejemplo=false;
+
+function periodo(){
+  if(st.mes==="all") return ["2026-07-01","2026-11-30"];
+  const [y,m]=st.mes.split("-").map(Number);
+  const ult=new Date(y,m,0).getDate();
+  return [`${st.mes}-01`,`${st.mes}-${String(ult).padStart(2,"0")}`];
+}
+async function pedirApi(){
+  const [desde,hasta]=periodo();
+  const q=new URLSearchParams({desde,hasta});
+  if(st.dep!=="all"&&DANE[st.dep]) q.set("departamento",DANE[st.dep]);
+  const r=await fetch(`${API_URL}/kpis/ventas?${q}`);
+  if(!r.ok) throw new Error("HTTP "+r.status);
+  ejemplo=r.headers.get("x-datos-de-ejemplo")==="true";
+  api=await r.json();
+}
+function aplicarApi(c){
+  if(!api) return;
+  c.total=api.kpis.venta_neta/1e6;   // money() trabaja en millones de COP
+  c.facturas=api.kpis.num_facturas;
+  c.ticket=api.kpis.ticket_promedio;
+  c.upt=api.kpis.unidades_por_ticket;
+}
+
 /* ---------- Carga, error y reintento ---------- */
 let forceErr=false;
 function load(){
   $("#app").innerHTML=`<section class="kpis">${"<div class='kpi'><div class='skel' style='width:60%'></div><div class='skel' style='height:28px'></div></div>".repeat(4)}</section>`+
    [6,6,4,4,4].map(s=>`<section class="s${s}"><div class="skel" style="width:40%"></div><div class="skel"></div><div class="skel"></div><div class="skel" style="width:80%"></div></section>`).join("");
-  setTimeout(()=>{
-    if(forceErr){forceErr=false;$("#app").innerHTML=`<div class="err" role="alert"><b>No pudimos cargar los datos.</b><br>La API no respondió. Revisa tu conexión e inténtalo de nuevo.<br><button id="retry">Reintentar</button></div>`;$("#retry").onclick=load;return}
+  const pedido=forceErr?(forceErr=false,Promise.reject(new Error("simulado"))):pedirApi();
+  pedido.then(()=>{
+    $("#aviso").innerHTML=ejemplo
+      ?"<b>Datos de ejemplo.</b> Tarjetas y cumplimiento vienen de la API (cifras de ejemplo); el resto del tablero es simulado."
+      :"Tarjetas y cumplimiento vienen de la API; el resto del tablero es simulado.";
     render();
-  },550);
+  }).catch(()=>{
+    $("#app").innerHTML=`<div class="err" role="alert"><b>No pudimos cargar los datos.</b><br>La API no respondió. Revisa tu conexión e inténtalo de nuevo.<br><button id="retry">Reintentar</button></div>`;
+    $("#retry").onclick=load;
+  });
 }
 $("#sim-err").onclick=()=>{forceErr=true;load()};
 load();
