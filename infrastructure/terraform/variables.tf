@@ -49,3 +49,39 @@ variable "gcp_service_account_key" {
     error_message = "gcp_service_account_key must be a service account key JSON (is the GCP_SERVICE_ACCOUNT_KEY secret set?)."
   }
 }
+
+# La cuenta (plan gratuito con "proyectos") solo permite servicios regionales en su región de origen.
+variable "region" {
+  description = "Región de AWS del proyecto"
+  type        = string
+  default     = "us-east-2"
+}
+
+# Correo de las alertas de presupuesto. No se escribe en el repo (es público):
+# llega desde la variable de repositorio ALERT_EMAIL como TF_VAR_alert_email.
+# Varios correos: separados por coma, p. ej. "a@x.com, b@y.com" (Budgets admite hasta 10).
+variable "alert_email" {
+  description = "Correo(s) que reciben las alertas de presupuesto (10 y 20 USD), separados por coma"
+  type        = string
+  sensitive   = true # el plan se publica como comentario en los PR de un repo público
+}
+
+# Network for the Glue connection "Test connection" (network.tf). Billed while true:
+# NAT Gateway + public IPv4 ~0.05 USD/h. Keep false except while demonstrating the test.
+variable "enable_glue_vpc" {
+  description = "Create the VPC + NAT so the Glue connection test can run (costs ~0.05 USD/h while true)"
+  type        = bool
+  default     = false
+}
+
+# CORS for the dashboard API. Only these origins can call it from a browser; never "*".
+# An origin is scheme + host (no path, no trailing slash). Override per environment in terraform.tfvars
+# if prod gets its own dashboard domain.
+variable "api_allowed_origins" {
+  description = "Origins allowed to call the dashboard API from a browser"
+  type        = list(string)
+  default = [
+    "http://localhost:3000",         # local development
+    "https://ceiba-zeta.vercel.app", # dashboard on Vercel
+  ]
+}

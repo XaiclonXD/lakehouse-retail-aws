@@ -1,12 +1,22 @@
-# Trust policy: only the AWS Glue service can assume the role
+# Trust policy: only the AWS Glue service of THIS account can assume the role.
+# sts:TagSession: newer Glue features (e.g. the connection "Test connection") tag the session
+# when they assume the role. aws:SourceAccount guards against the confused-deputy problem.
+data "aws_caller_identity" "current" {}
+
 data "aws_iam_policy_document" "glue_assume_role" {
   statement {
     effect  = "Allow"
-    actions = ["sts:AssumeRole"]
+    actions = ["sts:AssumeRole", "sts:TagSession"]
 
     principals {
       type        = "Service"
       identifiers = ["glue.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
     }
   }
 }
@@ -95,11 +105,17 @@ data "aws_iam_policy_document" "lambda_secrets_access" {
   }
 }
 
-# Lambda S3 access: ingest_drive writes to landing/, xlsx_to_csv reads and writes there
+# Lambda S3 access: ingest_drive writes to landing/, xlsx_to_csv reads and writes there and deletes the .xlsx
 data "aws_iam_policy_document" "lambda_s3_access" {
   statement {
     effect    = "Allow"
     actions   = ["s3:GetObject", "s3:PutObject"]
     resources = ["${local.bucket_arns.lakehouse}/landing/*"]
+  }
+  # xlsx_to_csv removes the source .xlsx once converted
+  statement {
+    effect    = "Allow"
+    actions   = ["s3:DeleteObject"]
+    resources = ["${local.bucket_arns.lakehouse}/landing/*.xlsx"]
   }
 }

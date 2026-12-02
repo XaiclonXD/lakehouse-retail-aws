@@ -1,0 +1,4 @@
+# Copiar a terraform.tfvars (no se sube a Git) y completar.
+team_members = [
+  "nombre.apellido",
+]

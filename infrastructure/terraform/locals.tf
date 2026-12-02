@@ -1,13 +1,14 @@
 locals {
   tags = {
-    Project     = "didier-lakehouse"
+    Project     = "lakehouse-retail"
     Environment = var.environment
-    Owner       = "Didier"
+    Owner       = "equipo-ceiba"
     ManagedBy   = "Terraform"
-    Application = "define two alerts for 10 USD and 20 USD"
+    Application = "lakehouse-retail-ceiba"
   }
 
-  alert_email = "torresparodisdidierjose@gmail.com"
+  # ALERT_EMAIL (variable del repositorio en GitHub) admite varios correos separados por coma
+  alert_emails = [for e in split(",", var.alert_email) : trimspace(e) if trimspace(e) != ""]
 
   bucket_names = {
     scripts   = "bucket-scripts-${random_id.bucket_suffix.hex}"

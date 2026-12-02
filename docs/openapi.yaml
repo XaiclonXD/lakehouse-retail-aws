@@ -1,0 +1,885 @@
+openapi: 3.0.3
+
+info:
+  title: API de KPIs de ventas - Lakehouse retail CEIBA
+  version: 0.2.0
+  description: |
+    Contrato de la API que alimenta el tablero público de KPIs de ventas.
+    Lo acuerdan el front y la Lambda `api_kpis` (Danna), la API Gateway (Jhoan)
+    y las tablas del esquema `dw` en Neon (Didier).
+
+    **Convenciones**
+    - Solo lectura: todos los endpoints son `GET`.
+    - Los nombres de los campos van en `snake_case` y siguen los del modelo estrella.
+    - Los montos están en pesos colombianos (COP), sin decimales.
+    - Las razones y participaciones son números entre 0 y 1 (por ejemplo `1.04` = 104 % de la meta).
+    - Los códigos DANE **siempre viajan como texto**, con ceros a la izquierda:
+      municipio de 5 dígitos (`"05001"`) y departamento de 2 dígitos (`"05"`).
+      Nunca se convierten a número.
+    - El código de departamento no es una columna del `dw`: son los 2 primeros dígitos
+      de `cod_municipio_dane`.
+    - Todos los filtros son opcionales. Si un filtro no viene, no se aplica.
+    - Fechas en formato `YYYY-MM-DD`, en hora de Colombia, ambos extremos incluidos.
+    - Si no hay datos para los filtros, la respuesta es `200` con ceros y listas vacías, no un error.
+    - Las consultas son parametrizadas y se hacen solo sobre las tablas agregadas y las
+      dimensiones del `dw`, nunca sobre el detalle de ventas.
+
+    **Filtros que admite cada tabla agregada**
+    - `agg_ventas_dia` (fecha, tienda, canal, categoría): admite los cinco filtros.
+    - `agg_ventas_hora` (fecha, hora, tienda): **no tiene canal**.
+    - `agg_pagos_dia` (fecha, tienda, medio de pago): **no tiene canal**.
+    - `fact_metas` (tienda × mes): **no tiene canal**; la meta no se reparte por canal.
+    Por eso algunos endpoints no reciben el filtro `canal`, y la meta es `null` cuando se filtra por canal.
+
+    **Prioridad de entrega**
+    - Avance 2: `GET /health` y `GET /kpis/ventas`.
+    - Después: `tiendas`, `territorio`, `canales-pagos`, `horas-pico` y `productos`.
+      Ya están definidos aquí para que el front y la API se construyan contra el mismo contrato.
+
+servers:
+  - url: https://{api_id}.execute-api.us-east-2.amazonaws.com
+    description: HTTP API en API Gateway (región us-east-2)
+    variables:
+      api_id:
+        default: REEMPLAZAR_CON_EL_ID_DE_LA_API
+
+tags:
+  - name: sistema
+    description: Estado del servicio.
+  - name: kpis
+    description: Indicadores de ventas del tablero.
+
+paths:
+  /health:
+    get:
+      tags: [sistema]
+      summary: Estado del servicio
+      description: Endpoint de prueba. No consulta la base de datos.
+      operationId: getHealth
+      responses:
+        "200":
+          description: El servicio responde.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [estado]
+                properties:
+                  estado:
+                    type: string
+                    example: ok
+
+  /kpis/ventas:
+    get:
+      tags: [kpis]
+      summary: KPIs principales, cumplimiento y evolución mensual
+      description: |
+        **Avance 2.** Alimenta las tarjetas de indicadores, el medidor de cumplimiento
+        global y la gráfica de evolución mensual.
+        Fuente: `agg_ventas_dia` (venta, facturas, unidades) y `fact_metas` (meta).
+
+        La meta es mensual por tienda. Se suman las metas de los meses que caen dentro del
+        periodo, así que conviene pedir meses completos para que la comparación sea justa.
+        Con el filtro `canal` la meta no existe, y `meta`, `razon` y la meta de cada mes
+        llegan en `null`.
+
+        Ojo con `num_facturas`: como `agg_ventas_dia` tiene la categoría en su grano,
+        una factura con productos de varias categorías aparece en cada una. Los KPIs de
+        este endpoint deben calcularse sin desglosar por categoría.
+      operationId: getKpisVentas
+      parameters:
+        - $ref: "#/components/parameters/Desde"
+        - $ref: "#/components/parameters/Hasta"
+        - $ref: "#/components/parameters/Zona"
+        - $ref: "#/components/parameters/Departamento"
+        - $ref: "#/components/parameters/FormatoTienda"
+        - $ref: "#/components/parameters/Canal"
+      responses:
+        "200":
+          description: KPIs del periodo.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/KpisVentasRespuesta"
+              example:
+                filtros:
+                  desde: "2026-07-01"
+                  hasta: "2026-08-31"
+                  zona: null
+                  departamento: null
+                  formato_tienda: null
+                  canal: null
+                kpis:
+                  venta_neta: 1200000000
+                  num_facturas: 48000
+                  ticket_promedio: 25000
+                  unidades_por_ticket: 3.4
+                cumplimiento:
+                  venta_real: 1200000000
+                  meta: 1160000000
+                  razon: 1.0345
+                evolucion_mensual:
+                  - mes: "2026-07"
+                    venta_real: 560000000
+                    meta: 550000000
+                  - mes: "2026-08"
+                    venta_real: 640000000
+                    meta: 610000000
+        "400":
+          $ref: "#/components/responses/ParametroInvalido"
+        "429":
+          $ref: "#/components/responses/DemasiadasSolicitudes"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /kpis/tiendas:
+    get:
+      tags: [kpis]
+      summary: Detalle por tienda
+      description: |
+        **Después del Avance 2.** Alimenta el ranking de tiendas (total y por m²),
+        la dispersión tamaño frente a venta, el cumplimiento por tienda y
+        "tiendas abiertas ahora".
+        El front ordena la lista. La API no calcula si una tienda está abierta:
+        devuelve el horario por día de la semana y el front lo evalúa con la hora de Colombia.
+        `area_venta_m2` puede ser `null` (hay tiendas sin ese dato), y entonces
+        `venta_por_m2` también lo es; el front debe dejarlas fuera del ranking por m².
+        Fuente: `dim_tienda`, `dim_tienda_horario`, `agg_ventas_dia` y `fact_metas`.
+      operationId: getKpisTiendas
+      parameters:
+        - $ref: "#/components/parameters/Desde"
+        - $ref: "#/components/parameters/Hasta"
+        - $ref: "#/components/parameters/Zona"
+        - $ref: "#/components/parameters/Departamento"
+        - $ref: "#/components/parameters/FormatoTienda"
+        - $ref: "#/components/parameters/Canal"
+      responses:
+        "200":
+          description: Una fila por tienda que cumple los filtros.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [filtros, tiendas]
+                properties:
+                  filtros:
+                    $ref: "#/components/schemas/FiltrosAplicados"
+                  tiendas:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Tienda"
+              example:
+                filtros:
+                  desde: "2026-07-01"
+                  hasta: "2026-08-31"
+                  zona: null
+                  departamento: null
+                  formato_tienda: null
+                  canal: null
+                tiendas:
+                  - cod_tienda: "T001"
+                    nombre: Bucaramanga Cabecera
+                    estado: A
+                    formato_tienda: HIPER
+                    cod_zona: "Z03"
+                    zona: Nororiente
+                    cod_municipio: "68001"
+                    municipio: Bucaramanga
+                    cod_departamento: "68"
+                    departamento: Santander
+                    area_venta_m2: 2400
+                    venta_neta: 120000000
+                    meta: 115000000
+                    cumplimiento: 1.0435
+                    venta_por_m2: 50000
+                    horario:
+                      # En el ejemplo se muestran solo dos de los siete días.
+                      - { dia_semana: 1, hora_apertura: "08:00", hora_cierre: "21:00", es_24h: false }
+                      - { dia_semana: 7, hora_apertura: "09:00", hora_cierre: "19:00", es_24h: false }
+                  - cod_tienda: "T012"
+                    nombre: Pamplona
+                    estado: A
+                    formato_tienda: EXPR
+                    cod_zona: "Z03"
+                    zona: Nororiente
+                    cod_municipio: "54518"
+                    municipio: Pamplona
+                    cod_departamento: "54"
+                    departamento: Norte de Santander
+                    area_venta_m2: null
+                    venta_neta: 12000000
+                    meta: 12500000
+                    cumplimiento: 0.96
+                    venta_por_m2: null
+                    horario:
+                      - { dia_semana: 1, hora_apertura: null, hora_cierre: null, es_24h: true }
+        "400":
+          $ref: "#/components/responses/ParametroInvalido"
+        "429":
+          $ref: "#/components/responses/DemasiadasSolicitudes"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /kpis/territorio:
+    get:
+      tags: [kpis]
+      summary: Ventas por departamento y municipio
+      description: |
+        **Después del Avance 2.** Alimenta el mapa de calor de Colombia.
+        Este endpoint **no recibe el filtro `departamento`**: el mapa debe mostrar
+        todos los departamentos aunque el usuario haya seleccionado uno al hacer clic.
+        Las coordenadas para dibujar los municipios no vienen en la respuesta: el front las
+        toma del catálogo DIVIPOLA, usando `cod_municipio` como llave.
+        Fuente: `agg_ventas_dia` y `dim_tienda`.
+      operationId: getKpisTerritorio
+      parameters:
+        - $ref: "#/components/parameters/Desde"
+        - $ref: "#/components/parameters/Hasta"
+        - $ref: "#/components/parameters/Zona"
+        - $ref: "#/components/parameters/FormatoTienda"
+        - $ref: "#/components/parameters/Canal"
+      responses:
+        "200":
+          description: Venta por departamento y por municipio con tiendas.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [filtros, departamentos, municipios]
+                properties:
+                  filtros:
+                    $ref: "#/components/schemas/FiltrosAplicados"
+                  departamentos:
+                    type: array
+                    items:
+                      type: object
+                      required: [cod_departamento, nombre, venta_neta]
+                      properties:
+                        cod_departamento:
+                          $ref: "#/components/schemas/CodigoDepartamento"
+                        nombre:
+                          type: string
+                        venta_neta:
+                          $ref: "#/components/schemas/Pesos"
+                  municipios:
+                    type: array
+                    items:
+                      type: object
+                      required: [cod_municipio, nombre, cod_departamento, venta_neta]
+                      properties:
+                        cod_municipio:
+                          $ref: "#/components/schemas/CodigoMunicipio"
+                        nombre:
+                          type: string
+                        cod_departamento:
+                          $ref: "#/components/schemas/CodigoDepartamento"
+                        venta_neta:
+                          $ref: "#/components/schemas/Pesos"
+              example:
+                filtros:
+                  desde: "2026-07-01"
+                  hasta: "2026-08-31"
+                  zona: null
+                  departamento: null
+                  formato_tienda: null
+                  canal: null
+                departamentos:
+                  - { cod_departamento: "05", nombre: Antioquia, venta_neta: 210000000 }
+                  - { cod_departamento: "68", nombre: Santander, venta_neta: 185000000 }
+                  - { cod_departamento: "11", nombre: Bogotá D.C., venta_neta: 330000000 }
+                municipios:
+                  - { cod_municipio: "05001", nombre: Medellín, cod_departamento: "05", venta_neta: 210000000 }
+                  - { cod_municipio: "68001", nombre: Bucaramanga, cod_departamento: "68", venta_neta: 120000000 }
+                  - { cod_municipio: "68276", nombre: Floridablanca, cod_departamento: "68", venta_neta: 65000000 }
+                  - { cod_municipio: "11001", nombre: Bogotá, cod_departamento: "11", venta_neta: 330000000 }
+        "400":
+          $ref: "#/components/responses/ParametroInvalido"
+        "429":
+          $ref: "#/components/responses/DemasiadasSolicitudes"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /kpis/canales-pagos:
+    get:
+      tags: [kpis]
+      summary: Mezcla por canal de venta y por medio de pago
+      description: |
+        **Después del Avance 2.** Alimenta las dos gráficas circulares.
+        La participación de cada elemento es una razón entre 0 y 1 y las de cada lista suman 1.
+        **No recibe el filtro `canal`**: `agg_pagos_dia` no tiene canal en su grano, y la
+        gráfica de canales debe mostrar todos los canales para que tenga sentido.
+        Fuente: `agg_ventas_dia` (canales) y `agg_pagos_dia` (medios de pago).
+      operationId: getKpisCanalesPagos
+      parameters:
+        - $ref: "#/components/parameters/Desde"
+        - $ref: "#/components/parameters/Hasta"
+        - $ref: "#/components/parameters/Zona"
+        - $ref: "#/components/parameters/Departamento"
+        - $ref: "#/components/parameters/FormatoTienda"
+      responses:
+        "200":
+          description: Participación por canal y por medio de pago.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [filtros, canales, medios_pago]
+                properties:
+                  filtros:
+                    $ref: "#/components/schemas/FiltrosAplicados"
+                  canales:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Participacion"
+                  medios_pago:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Participacion"
+              example:
+                filtros:
+                  desde: "2026-07-01"
+                  hasta: "2026-08-31"
+                  zona: null
+                  departamento: null
+                  formato_tienda: null
+                  canal: null
+                # Los códigos del ejemplo son inventados; los reales salen de dim_canal y dim_medio_pago.
+                canales:
+                  - { codigo: "TFI", nombre: Tienda física, venta_neta: 936000000, participacion: 0.78 }
+                  - { codigo: "DOM", nombre: Domicilio, venta_neta: 168000000, participacion: 0.14 }
+                  - { codigo: "WEB", nombre: Web y app, venta_neta: 96000000, participacion: 0.08 }
+                medios_pago:
+                  - { codigo: "TCR", nombre: Tarjeta crédito, venta_neta: 336000000, participacion: 0.28 }
+                  - { codigo: "TDB", nombre: Tarjeta débito, venta_neta: 348000000, participacion: 0.29 }
+                  - { codigo: "EFE", nombre: Efectivo, venta_neta: 276000000, participacion: 0.23 }
+                  - { codigo: "PSE", nombre: Transferencia / PSE, venta_neta: 168000000, participacion: 0.14 }
+                  - { codigo: "BON", nombre: Bono o tarjeta regalo, venta_neta: 72000000, participacion: 0.06 }
+        "400":
+          $ref: "#/components/responses/ParametroInvalido"
+        "429":
+          $ref: "#/components/responses/DemasiadasSolicitudes"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /kpis/horas-pico:
+    get:
+      tags: [kpis]
+      summary: Venta por día de la semana y hora
+      description: |
+        **Después del Avance 2.** Alimenta el mapa de calor de horas pico.
+        Devuelve la venta de cada combinación día y hora; el front calcula la intensidad.
+        Solo se incluyen las horas con ventas.
+        **No recibe el filtro `canal`**: `agg_ventas_hora` no tiene canal en su grano.
+        El día de la semana y la marca de festivo salen de `dim_fecha`.
+        Fuente: `agg_ventas_hora`, `dim_fecha` y `dim_hora`.
+      operationId: getKpisHorasPico
+      parameters:
+        - $ref: "#/components/parameters/Desde"
+        - $ref: "#/components/parameters/Hasta"
+        - $ref: "#/components/parameters/Zona"
+        - $ref: "#/components/parameters/Departamento"
+        - $ref: "#/components/parameters/FormatoTienda"
+        - name: cod_tienda
+          in: query
+          required: false
+          description: Si viene, limita el resultado a esa tienda. Si no, suma todas las tiendas que cumplen los filtros.
+          schema:
+            type: string
+            maxLength: 10
+            example: "T001"
+        - name: tipo_dia
+          in: query
+          required: false
+          description: Distingue los días normales de los festivos (`es_festivo` en `dim_fecha`).
+          schema:
+            type: string
+            enum: [normal, festivo]
+            default: normal
+      responses:
+        "200":
+          description: Celdas con venta por día y hora.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [filtros, tipo_dia, cod_tienda, celdas]
+                properties:
+                  filtros:
+                    $ref: "#/components/schemas/FiltrosAplicados"
+                  tipo_dia:
+                    type: string
+                    enum: [normal, festivo]
+                  cod_tienda:
+                    type: string
+                    nullable: true
+                    description: Tienda consultada, o null si son todas.
+                  celdas:
+                    type: array
+                    items:
+                      type: object
+                      required: [dia_semana, hora, venta_neta]
+                      properties:
+                        dia_semana:
+                          $ref: "#/components/schemas/DiaSemana"
+                        hora:
+                          type: integer
+                          minimum: 0
+                          maximum: 23
+                          description: Hora local de Colombia (`hora_sk` de `dim_hora`).
+                        venta_neta:
+                          $ref: "#/components/schemas/Pesos"
+              example:
+                filtros:
+                  desde: "2026-07-01"
+                  hasta: "2026-08-31"
+                  zona: null
+                  departamento: null
+                  formato_tienda: null
+                  canal: null
+                tipo_dia: normal
+                cod_tienda: null
+                celdas:
+                  - { dia_semana: 1, hora: 12, venta_neta: 4100000 }
+                  - { dia_semana: 1, hora: 18, venta_neta: 6200000 }
+                  - { dia_semana: 6, hora: 18, venta_neta: 9800000 }
+        "400":
+          $ref: "#/components/responses/ParametroInvalido"
+        "429":
+          $ref: "#/components/responses/DemasiadasSolicitudes"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+  /kpis/productos:
+    get:
+      tags: [kpis]
+      summary: Ventas por categoría y por marca
+      description: |
+        **Después del Avance 2.** Alimenta las categorías, las marcas principales
+        y el peso de la marca propia.
+        Las categorías salen de `agg_ventas_dia`, que ya tiene la categoría en su grano.
+        Las marcas y `participacion_marca_propia` **requieren un agregado nuevo**
+        (por ejemplo `agg_ventas_marca`), porque la marca no está en ninguna tabla agregada:
+        hay que acordarlo con Didier antes de implementarlos.
+        Las marcas devueltas son las principales (máximo 10).
+      operationId: getKpisProductos
+      parameters:
+        - $ref: "#/components/parameters/Desde"
+        - $ref: "#/components/parameters/Hasta"
+        - $ref: "#/components/parameters/Zona"
+        - $ref: "#/components/parameters/Departamento"
+        - $ref: "#/components/parameters/FormatoTienda"
+        - $ref: "#/components/parameters/Canal"
+      responses:
+        "200":
+          description: Participación por categoría y por marca.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [filtros, categorias, marcas, participacion_marca_propia]
+                properties:
+                  filtros:
+                    $ref: "#/components/schemas/FiltrosAplicados"
+                  categorias:
+                    type: array
+                    items:
+                      type: object
+                      required: [nombre, venta_neta, participacion]
+                      properties:
+                        nombre:
+                          type: string
+                        venta_neta:
+                          $ref: "#/components/schemas/Pesos"
+                        participacion:
+                          $ref: "#/components/schemas/Razon"
+                  marcas:
+                    type: array
+                    maxItems: 10
+                    items:
+                      type: object
+                      required: [nombre, venta_neta, participacion, es_marca_propia]
+                      properties:
+                        nombre:
+                          type: string
+                        venta_neta:
+                          $ref: "#/components/schemas/Pesos"
+                        participacion:
+                          $ref: "#/components/schemas/Razon"
+                        es_marca_propia:
+                          type: boolean
+                  participacion_marca_propia:
+                    $ref: "#/components/schemas/Razon"
+              example:
+                filtros:
+                  desde: "2026-07-01"
+                  hasta: "2026-08-31"
+                  zona: null
+                  departamento: null
+                  formato_tienda: null
+                  canal: null
+                categorias:
+                  - { nombre: Abarrotes, venta_neta: 288000000, participacion: 0.24 }
+                  - { nombre: Lácteos y huevos, venta_neta: 168000000, participacion: 0.14 }
+                marcas:
+                  - { nombre: Marca propia Casa Verde, venta_neta: 228000000, participacion: 0.19, es_marca_propia: true }
+                  - { nombre: Alpina, venta_neta: 96000000, participacion: 0.08, es_marca_propia: false }
+                participacion_marca_propia: 0.3
+        "400":
+          $ref: "#/components/responses/ParametroInvalido"
+        "429":
+          $ref: "#/components/responses/DemasiadasSolicitudes"
+        "500":
+          $ref: "#/components/responses/ErrorInterno"
+
+components:
+  parameters:
+    Desde:
+      name: desde
+      in: query
+      required: false
+      description: Inicio del periodo, incluido. Si no viene, se usa la primera fecha con datos.
+      schema:
+        type: string
+        format: date
+        example: "2026-07-01"
+    Hasta:
+      name: hasta
+      in: query
+      required: false
+      description: Fin del periodo, incluido. Si no viene, se usa la última fecha con datos. Debe ser mayor o igual que `desde`.
+      schema:
+        type: string
+        format: date
+        example: "2026-08-31"
+    Zona:
+      name: zona
+      in: query
+      required: false
+      description: Código de la zona comercial (`cod_zona` de `dim_tienda`). Hay 8 zonas.
+      schema:
+        $ref: "#/components/schemas/CodigoZona"
+    Departamento:
+      name: departamento
+      in: query
+      required: false
+      description: Código DANE del departamento, de 2 dígitos y siempre como texto (por ejemplo `"05"` para Antioquia).
+      schema:
+        $ref: "#/components/schemas/CodigoDepartamento"
+    FormatoTienda:
+      name: formato_tienda
+      in: query
+      required: false
+      description: Formato de la tienda, tal como está en `dim_tienda.formato`.
+      schema:
+        $ref: "#/components/schemas/FormatoTienda"
+    Canal:
+      name: canal
+      in: query
+      required: false
+      description: Código del canal de venta (`cod_canal` de `dim_canal`).
+      schema:
+        $ref: "#/components/schemas/CodigoCanal"
+
+  schemas:
+    CodigoZona:
+      type: string
+      description: Código de la zona comercial. Texto de hasta 6 caracteres.
+      maxLength: 6
+      example: "Z03"
+    FormatoTienda:
+      type: string
+      description: Formato de la tienda. Es un dominio cerrado en la base de origen; confirmar los valores con Didier.
+      maxLength: 10
+      example: HIPER
+    CodigoCanal:
+      type: string
+      description: Código del canal de venta. Texto de hasta 3 caracteres.
+      maxLength: 3
+      example: "DOM"
+    CodigoDepartamento:
+      type: string
+      description: Código DANE del departamento. Texto de 2 dígitos; no se convierte a número.
+      pattern: "^[0-9]{2}$"
+      example: "05"
+    CodigoMunicipio:
+      type: string
+      description: Código DANE del municipio (DIVIPOLA). Texto de 5 dígitos; no se convierte a número.
+      pattern: "^[0-9]{5}$"
+      example: "05001"
+    DiaSemana:
+      type: integer
+      minimum: 1
+      maximum: 7
+      description: Día de la semana, con 1 = lunes y 7 = domingo. Confirmar que `dim_fecha` y `dim_tienda_horario` usan la misma numeración.
+    Pesos:
+      type: number
+      description: Monto en pesos colombianos (COP), sin decimales.
+      minimum: 0
+      example: 1200000000
+    Razon:
+      type: number
+      description: Número entre 0 y 1 (0,25 = 25 %).
+      minimum: 0
+      maximum: 1
+      example: 0.25
+
+    FiltrosAplicados:
+      type: object
+      description: Los filtros que la API aplicó. `null` significa que ese filtro no se aplicó o que el endpoint no lo admite.
+      required: [desde, hasta, zona, departamento, formato_tienda, canal]
+      properties:
+        desde:
+          type: string
+          format: date
+          nullable: true
+        hasta:
+          type: string
+          format: date
+          nullable: true
+        zona:
+          type: string
+          nullable: true
+        departamento:
+          type: string
+          nullable: true
+          description: Código DANE de 2 dígitos, como texto.
+        formato_tienda:
+          type: string
+          nullable: true
+        canal:
+          type: string
+          nullable: true
+
+    Kpis:
+      type: object
+      required: [venta_neta, num_facturas, ticket_promedio, unidades_por_ticket]
+      properties:
+        venta_neta:
+          allOf:
+            - $ref: "#/components/schemas/Pesos"
+          description: Venta neta del periodo (`valor_neto`; las líneas anuladas no suman).
+        num_facturas:
+          type: integer
+          minimum: 0
+          example: 48000
+        ticket_promedio:
+          allOf:
+            - $ref: "#/components/schemas/Pesos"
+          description: "`venta_neta` dividida entre `num_facturas`. Es 0 si no hay facturas."
+        unidades_por_ticket:
+          type: number
+          minimum: 0
+          example: 3.4
+
+    Cumplimiento:
+      type: object
+      required: [venta_real, meta, razon]
+      properties:
+        venta_real:
+          $ref: "#/components/schemas/Pesos"
+        meta:
+          allOf:
+            - $ref: "#/components/schemas/Pesos"
+          nullable: true
+          description: Meta del periodo. Es null si se filtra por `canal` o si no hay metas cargadas.
+        razon:
+          type: number
+          minimum: 0
+          nullable: true
+          description: "`venta_real` dividida entre `meta`. Puede superar 1. Es null si no hay meta."
+          example: 1.0345
+
+    EvolucionMes:
+      type: object
+      required: [mes, venta_real, meta]
+      properties:
+        mes:
+          type: string
+          pattern: "^[0-9]{4}-[0-9]{2}$"
+          description: Mes en formato `YYYY-MM`.
+          example: "2026-07"
+        venta_real:
+          $ref: "#/components/schemas/Pesos"
+        meta:
+          allOf:
+            - $ref: "#/components/schemas/Pesos"
+          nullable: true
+          description: Es null si se filtra por `canal`.
+
+    KpisVentasRespuesta:
+      type: object
+      required: [filtros, kpis, cumplimiento, evolucion_mensual]
+      properties:
+        filtros:
+          $ref: "#/components/schemas/FiltrosAplicados"
+        kpis:
+          $ref: "#/components/schemas/Kpis"
+        cumplimiento:
+          $ref: "#/components/schemas/Cumplimiento"
+        evolucion_mensual:
+          type: array
+          description: Un elemento por mes dentro del periodo, ordenado de menor a mayor.
+          items:
+            $ref: "#/components/schemas/EvolucionMes"
+
+    HorarioDia:
+      type: object
+      description: |
+        Horario de atención de un día de la semana, en hora de Colombia (`dim_tienda_horario`).
+        Si `es_24h` es `true`, las horas pueden venir en `null`.
+        Si `es_24h` es `false` y las dos horas son `null`, se interpreta que la tienda no abre ese día
+        (confirmar con Didier).
+      required: [dia_semana, hora_apertura, hora_cierre, es_24h]
+      properties:
+        dia_semana:
+          $ref: "#/components/schemas/DiaSemana"
+        hora_apertura:
+          type: string
+          nullable: true
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          example: "08:00"
+        hora_cierre:
+          type: string
+          nullable: true
+          pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+          example: "21:00"
+        es_24h:
+          type: boolean
+
+    Tienda:
+      type: object
+      required:
+        - cod_tienda
+        - nombre
+        - estado
+        - formato_tienda
+        - cod_zona
+        - zona
+        - cod_municipio
+        - municipio
+        - cod_departamento
+        - departamento
+        - area_venta_m2
+        - venta_neta
+        - meta
+        - cumplimiento
+        - venta_por_m2
+        - horario
+      properties:
+        cod_tienda:
+          type: string
+          maxLength: 10
+          example: "T001"
+        nombre:
+          type: string
+        estado:
+          type: string
+          maxLength: 1
+          description: Estado de la tienda (`dim_tienda.estado`, un carácter). Confirmar el significado de cada valor.
+        formato_tienda:
+          $ref: "#/components/schemas/FormatoTienda"
+        cod_zona:
+          $ref: "#/components/schemas/CodigoZona"
+        zona:
+          type: string
+          description: Nombre de la zona comercial.
+        cod_municipio:
+          $ref: "#/components/schemas/CodigoMunicipio"
+        municipio:
+          type: string
+        cod_departamento:
+          $ref: "#/components/schemas/CodigoDepartamento"
+        departamento:
+          type: string
+        area_venta_m2:
+          type: number
+          minimum: 0
+          nullable: true
+          description: Área de venta en metros cuadrados. Es null si la tienda no tiene el dato.
+        venta_neta:
+          $ref: "#/components/schemas/Pesos"
+        meta:
+          allOf:
+            - $ref: "#/components/schemas/Pesos"
+          nullable: true
+          description: Meta de la tienda en el periodo. Es null si se filtra por `canal` o no hay meta.
+        cumplimiento:
+          type: number
+          minimum: 0
+          nullable: true
+          description: "`venta_neta` dividida entre `meta`. Es null si no hay meta."
+        venta_por_m2:
+          allOf:
+            - $ref: "#/components/schemas/Pesos"
+          nullable: true
+          description: "`venta_neta` dividida entre `area_venta_m2`. Es null si no hay área."
+        horario:
+          type: array
+          description: Horario vigente, una fila por día de la semana. Lista vacía si no hay horario cargado.
+          items:
+            $ref: "#/components/schemas/HorarioDia"
+
+    Participacion:
+      type: object
+      required: [codigo, nombre, venta_neta, participacion]
+      properties:
+        codigo:
+          type: string
+          maxLength: 3
+          description: Código del canal (`cod_canal`) o del medio de pago (`cod_medio_pago`).
+        nombre:
+          type: string
+          description: Texto para mostrar en el tablero.
+        venta_neta:
+          $ref: "#/components/schemas/Pesos"
+        participacion:
+          $ref: "#/components/schemas/Razon"
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [codigo, mensaje]
+          properties:
+            codigo:
+              type: string
+              description: Código corto y estable para que el front decida qué mostrar.
+              example: parametro_invalido
+            mensaje:
+              type: string
+              description: Explicación breve. Nunca incluye detalles internos ni credenciales.
+              example: "El parámetro 'desde' debe ser una fecha con formato YYYY-MM-DD."
+
+  responses:
+    ParametroInvalido:
+      description: Algún parámetro tiene un formato o un valor no permitido, o `desde` es posterior a `hasta`.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              codigo: parametro_invalido
+              mensaje: "El parámetro 'departamento' debe ser un código de 2 dígitos, por ejemplo \"05\"."
+    DemasiadasSolicitudes:
+      description: Se superó el límite de solicitudes (throttling del stage). Reintentar más tarde.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              codigo: demasiadas_solicitudes
+              mensaje: Demasiadas solicitudes. Inténtalo de nuevo en unos segundos.
+    ErrorInterno:
+      description: Falló la consulta o la conexión con el `dw`. El detalle queda en los logs, no en la respuesta.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error:
+              codigo: error_interno
+              mensaje: No fue posible consultar los datos. Inténtalo de nuevo.

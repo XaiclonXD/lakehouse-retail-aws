@@ -39,7 +39,21 @@ def test_multi_sheet_one_csv_each():
     assert sorted(out) == ["landing/x__a.csv", "landing/x__b.csv"]
 
 
+def test_handler_deletes_xlsx_after_writing_csv():
+    calls = []
+    body = _book(("Hoja1", [[1]]))
+    mod.s3 = types.SimpleNamespace(
+        get_object=lambda **k: {"Body": io.BytesIO(body)},
+        put_object=lambda **k: calls.append(("put", k["Key"])),
+        delete_object=lambda **k: calls.append(("delete", k["Key"])),
+    )
+    event = {"Records": [{"s3": {"bucket": {"name": "b"}, "object": {"key": "landing/c/f+x.xlsx"}}}]}
+    mod.handler(event, None)
+    assert calls == [("put", "landing/c/f x.csv"), ("delete", "landing/c/f x.xlsx")]
+
+
 if __name__ == "__main__":
     test_single_sheet_keeps_name()
     test_multi_sheet_one_csv_each()
+    test_handler_deletes_xlsx_after_writing_csv()
     print("ok")

@@ -1,12 +1,12 @@
 resource "aws_budgets_budget" "budget_alerts" {
-  name         = "didier-lakehouse-${var.environment}-monthly-budget"
+  name         = "lakehouse-retail-${var.environment}-monthly-budget"
   budget_type  = "COST"
   limit_amount = "20"
   limit_unit   = "USD"
   time_unit    = "MONTHLY"
   metrics      = ["UnblendedCost"] # required by filter_expression
 
-  # Only costs tagged Project = didier-lakehouse AND this environment,
+  # Only costs tagged Project = lakehouse-retail AND this environment,
   # so the dev and prod budgets (same AWS account) don't count each other's spend.
   filter_expression {
     and {
@@ -29,7 +29,7 @@ resource "aws_budgets_budget" "budget_alerts" {
     threshold                  = 10
     threshold_type             = "ABSOLUTE_VALUE"
     notification_type          = "ACTUAL"
-    subscriber_email_addresses = [local.alert_email]
+    subscriber_email_addresses = local.alert_emails
   }
 
   # Alert 2: actual spend > 20 USD
@@ -38,7 +38,7 @@ resource "aws_budgets_budget" "budget_alerts" {
     threshold                  = 20
     threshold_type             = "ABSOLUTE_VALUE"
     notification_type          = "ACTUAL"
-    subscriber_email_addresses = [local.alert_email]
+    subscriber_email_addresses = local.alert_emails
   }
 
   tags = local.tags
@@ -135,7 +135,7 @@ resource "aws_athena_workgroup" "lakehouse" {
 }
 
 resource "aws_secretsmanager_secret" "neon_db" {
-  name        = "didier-lakehouse/${var.environment}/neon-db"
+  name        = "lakehouse-retail/${var.environment}/neon-db"
   description = "Neon Postgres credentials for the ${var.environment} lakehouse"
 
   tags = local.tags
@@ -159,6 +159,17 @@ resource "aws_glue_connection" "neon" {
     SECRET_ID           = aws_secretsmanager_secret.neon_db.name
   }
 
+  # Only while enable_glue_vpc = true (see network.tf): gives the connection a subnet so the
+  # console "Test connection" can run. The jobs do not attach the connection, so they are unaffected.
+  dynamic "physical_connection_requirements" {
+    for_each = var.enable_glue_vpc ? [1] : []
+    content {
+      availability_zone      = aws_subnet.glue_private[0].availability_zone
+      subnet_id              = aws_subnet.glue_private[0].id
+      security_group_id_list = [aws_security_group.glue[0].id]
+    }
+  }
+
   tags = local.tags
 }
 
@@ -175,7 +186,7 @@ resource "aws_iam_role_policy_attachment" "glue_neon_connection" {
 }
 
 resource "aws_secretsmanager_secret" "gcp_service_account" {
-  name        = "didier-lakehouse/${var.environment}/gcp-service-account"
+  name        = "lakehouse-retail/${var.environment}/gcp-service-account"
   description = "Google Cloud service account key for the ${var.environment} lakehouse"
 
   tags = local.tags

@@ -2,8 +2,8 @@ locals {
   lambda_dist = "${path.module}/../../dist/lambdas" # built by scripts/package.sh
 
   drive_folders = {
-    catalogos = "1b2pz1ZpTnRIhNrsV71wP0T2vb1VCYArx"
-    lotes     = "1P7l_psfG4ENprzr3sQYVVJLjbaSLxmC9"
+    catalogos = "1LX8z5W8KgeqY3rJDFPMi_yTK33GpPDO0" # lakehouse-datos/catalogos (Drive del equipo)
+    lotes     = "1JTlYB4g6pZKoXTR_-M_pEyi6vE-0lr_s" # lakehouse-datos/lotes
   }
 }
 
@@ -37,7 +37,7 @@ resource "aws_lambda_function" "ingest_drive" {
       STATE_TABLE       = aws_dynamodb_table.pipeline_state.name
       CATALOG_FOLDER_ID = local.drive_folders.catalogos
       LOTES_FOLDER_ID   = local.drive_folders.lotes
-      LOTES             = "lote_01" # comma-separated; add lote_02,lote_03 later
+      LOTES             = "lote_01,lote_02,lote_03" # comma-separated; lote_03 only exists in Drive on demo day and is skipped until then
     }
   }
 

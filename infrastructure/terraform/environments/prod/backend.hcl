@@ -1,1 +1,1 @@
-key = "didier-lakehouse/prod/terraform.tfstate"
+key = "lakehouse-retail/prod/terraform.tfstate"

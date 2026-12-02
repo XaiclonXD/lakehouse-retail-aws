@@ -2,3 +2,11 @@
 *.tfstate*
 dist/
 __pycache__/
+
+# Claude Code (nunca al repo)
+.claude/
+
+# Planes de Terraform y variables locales del bootstrap (traen datos de la cuenta)
+*.tfplan
+infrastructure/bootstrap/terraform.tfvars
+.terraform.tfstate.lock.info
