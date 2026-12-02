@@ -15,6 +15,19 @@ locals {
       "--extra-jars"      = "s3://${var.scripts_bucket}/glue/jars/postgresql.jar"
       "--user-jars-first" = "true"
     }
+    to_bronze = {
+      "--landing_database" = aws_glue_catalog_database.layer["landing"].name
+      "--bronze_database"  = aws_glue_catalog_database.layer["bronze"].name
+      "--datalake-formats" = "iceberg"
+      # Glue takes a single --conf key, so the other Spark properties ride inside its value
+      "--conf" = join(" --conf ", [
+        "spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        "spark.sql.catalog.glue_catalog=org.apache.iceberg.spark.SparkCatalog",
+        "spark.sql.catalog.glue_catalog.warehouse=s3://${var.lakehouse_bucket}/bronze/",
+        "spark.sql.catalog.glue_catalog.catalog-impl=org.apache.iceberg.aws.glue.GlueCatalog",
+        "spark.sql.catalog.glue_catalog.io-impl=org.apache.iceberg.aws.s3.S3FileIO",
+      ])
+    }
   }
 }
 
