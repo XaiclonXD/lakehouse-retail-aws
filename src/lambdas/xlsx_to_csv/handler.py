@@ -1,4 +1,5 @@
-"""S3 trigger: converts every .xlsx under landing/ into CSV next to it (one CSV per sheet)."""
+"""S3 trigger: converts every .xlsx under landing/ into CSV next to it (one CSV per sheet), then
+deletes the .xlsx. The bucket is versioned, so the original can still be restored from S3."""
 import csv
 import io
 import urllib.parse
@@ -34,5 +35,7 @@ def handler(event, context):
         for target, text in xlsx_to_csvs(data, key.rsplit(".", 1)[0]).items():
             s3.put_object(Bucket=bucket, Key=target, Body=text.encode("utf-8"), ContentType="text/csv")
             written.append(target)
+        # Only after every CSV is written, so a failed run keeps the source to retry
+        s3.delete_object(Bucket=bucket, Key=key)
     print({"written": written})
     return {"written": written}
