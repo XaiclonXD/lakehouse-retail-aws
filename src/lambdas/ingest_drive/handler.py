@@ -6,11 +6,34 @@ any lote not synced before copy everything; later runs copy only files changed s
 cursor. The cursor only moves after every copy succeeded, so a failed run is retried whole.
 
 Drive access uses the service account key in Secrets Manager; the Drive folders must be
-shared with that service account's email. Invoke with {"lotes": ["lote_02"]} to ingest
-other lotes; the default comes from the LOTES env var. {"full_refresh": true} copies the
-requested lotes whole again. Step Functions also sends {"run_id"}.
+shared with that service account's email. Step Functions sends {"run_id"} and forwards the
+execution input.
 
-Each lote lands in its own partition: landing/lotes/lote=<lote>/<file>.
+LOTES. The default lotes come from the LOTES env var and include lote_03, which Drive only gets on
+demo day: a default lote whose folder does not exist yet is skipped (and reported), not an error.
+So the demo needs no input at all: upload lote_03 to Drive and start the execution with {}.
+Passing {"lotes": [...]} overrides the default (a comma-separated string is accepted too) and
+every lote named there must exist.
+
+One cursor for all folders. The Drive changes cursor is shared, so each run must watch EVERY lote
+that can change; asking only for lote_03 would advance the cursor past changes made in lote_01 or
+lote_02, and they would never be copied. That is why the default lists all three lotes.
+
+Layout. Each lote lands in its own partition: landing/lotes/lote=<lote>/<file>.
+
+MIGRATION from the old flat layout (landing/lotes/<file>, no partition). lote_01 was landed there
+before the partitions existed and is already in synced_lotes, so it is not copied again by itself:
+  1. Run the pipeline once with {"full_refresh": true}. It copies the requested lotes whole into
+     their partitions without touching the cursor.
+  2. Delete the old flat files: landing/lotes/*.csv and *.jsonl directly under landing/lotes/ (not
+     the lote=... folders). Until then, the landing crawler sees every row twice. Bronze is not
+     affected: it reads only landing/lotes/lote=*/. The bucket is versioned, so a deletion can be
+     undone from the S3 console (Show versions).
+{"full_refresh": true} is also how to re-copy lotes after any change to the landing layout.
+
+Timing. Copies are streamed from Drive to S3, one file at a time. All three lotes are ~80 MB; a
+run that copied lote_01 plus the catalogs (~19 MB) took 2 s, so even a full refresh of every lote
+finishes far inside the 300 s timeout.
 """
 import json
 import os
@@ -117,6 +140,33 @@ def lote_prefixes(lote_ids, lotes):
     return {lote_ids[lote]: f"landing/lotes/lote={lote}/" for lote in lotes}
 
 
+def requested_lotes(event, default):
+    """(lotes, explicit): the lotes named in the event, else the comma-separated default.
+    Accepts a list or a comma-separated string, so "lote_03" is not iterated letter by letter."""
+    raw = event.get("lotes")
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    names = [str(x).strip() for x in (raw or []) if str(x).strip()]
+    if names:
+        return names, True
+    return [x.strip() for x in default.split(",") if x.strip()], False
+
+
+def resolve_lotes(lotes, explicit, available):
+    """Split lotes into (present in Drive, skipped). A lote named explicitly that is missing is an
+    error; a default lote that does not exist yet (lote_03 before demo day) is just skipped."""
+    present = [lote for lote in lotes if lote in available]
+    skipped = [lote for lote in lotes if lote not in available]
+    if skipped and explicit:
+        raise ValueError(f"lotes {skipped} not found in Drive; available: {sorted(available)}")
+    return present, skipped
+
+
+def is_full_refresh(event):
+    """Only a real JSON true counts: bool("false") is True, so truthiness would be wrong."""
+    return event.get("full_refresh") is True
+
+
 def full_copy_lotes(lotes, synced_lotes, full_refresh):
     """Lotes to copy whole. A lote added after the cursor exists has no "changes" for its old
     files, so it is copied whole; full_refresh re-copies every requested lote (e.g. after the
@@ -160,20 +210,19 @@ def handler(event, context):
     table = boto3.resource("dynamodb").Table(os.environ["STATE_TABLE"])
     state = table.get_item(Key=STATE_KEY, ConsistentRead=True).get("Item", {})
 
-    lotes = event.get("lotes") or os.environ["LOTES"].split(",")
     lote_ids = {f["name"]: f["id"] for f in _children(session, os.environ["LOTES_FOLDER_ID"]) if f["mimeType"] == FOLDER}
-    missing = [lote for lote in lotes if lote not in lote_ids]
-    if missing:
-        raise ValueError(f"lotes {missing} not found in Drive; available: {sorted(lote_ids)}")
+    requested, explicit = requested_lotes(event, os.environ["LOTES"])
+    # Only lotes that exist are copied AND recorded as synced: a skipped lote must not be marked synced
+    lotes, skipped = resolve_lotes(requested, explicit, lote_ids)
 
     folders = {os.environ["CATALOG_FOLDER_ID"]: "landing/catalogos/"}
     folders.update(lote_prefixes(lote_ids, lotes))
-    full = full_copy_lotes(lotes, state.get("synced_lotes", []), bool(event.get("full_refresh")))
+    full = full_copy_lotes(lotes, state.get("synced_lotes", []), is_full_refresh(event))
     new_lotes = [lote_ids[lote] for lote in full]
 
     copied, cursor = sync(session, state.get("cursor_value"), folders, new_lotes)
     save_state(table, state, cursor, lotes, event.get("run_id"),
                datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
 
-    print(json.dumps({"copied": copied}))
-    return {"copied": len(copied), "keys": copied}
+    print(json.dumps({"copied": copied, "skipped_lotes": skipped}))
+    return {"copied": len(copied), "keys": copied, "skipped_lotes": skipped}
