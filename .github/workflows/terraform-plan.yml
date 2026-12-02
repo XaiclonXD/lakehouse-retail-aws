@@ -40,11 +40,22 @@ jobs:
         working-directory: .
         run: bash scripts/package.sh
       - run: terraform validate
-      # PRs get no environment secrets, so read the Neon secret Terraform already stored. Masked: public logs
+      # PRs get no environment secrets, so read the Neon secret Terraform already stored. Masked: public logs.
+      # An environment never applied (e.g. prod before its first apply) has no secret yet: only for that case
+      # the plan uses a placeholder URL, which is enough to pass the variable validation. Apply is unaffected:
+      # it builds the real URL from the GitHub environment secret. Any other AWS error still fails the step.
       - name: Neon JDBC URL from Secrets Manager
         run: |
-          url=$(aws secretsmanager get-secret-value --secret-id "lakehouse-retail/$ENV/neon-db" --query SecretString --output text \
-            | jq -r '"jdbc:postgresql://\(.host):\(.port)/\(.dbname)?sslmode=require"')
+          if secret=$(aws secretsmanager get-secret-value --secret-id "lakehouse-retail/$ENV/neon-db" --query SecretString --output text 2> aws_err.txt); then
+            url=$(jq -r '"jdbc:postgresql://\(.host):\(.port)/\(.dbname)?sslmode=require"' <<< "$secret")
+          elif grep -q ResourceNotFoundException aws_err.txt; then
+            echo "::notice::Secret lakehouse-retail/$ENV/neon-db does not exist yet ($ENV was never applied): planning with a placeholder JDBC URL"
+            url="jdbc:postgresql://placeholder.invalid:5432/placeholder?sslmode=require"
+          else
+            cat aws_err.txt >&2
+            exit 1
+          fi
+          rm -f aws_err.txt
           echo "::add-mask::$url"
           echo "TF_VAR_neon_jdbc_url=$url" >> "$GITHUB_ENV"
       # -lock=false: plan never writes state, and a cancelled run must not leave a stale lock that blocks apply
