@@ -39,7 +39,11 @@ def test_departamento_keeps_leading_zero_as_text():
 
 def test_invalid_filters_get_the_contract_400():
     for params in ({"desde": "01/07/2026"}, {"desde": "2026-02-30"}, {"desde": "2026-09-01", "hasta": "2026-07-01"},
-                   {"departamento": "5"}, {"canal": "DEMASIADO"}):
+                   {"departamento": "5"}, {"canal": "DEMASIADO"},
+                   # "$" would have accepted a trailing newline; fullmatch must not
+                   {"departamento": "05\n"}, {"desde": "2026-07-01\n"}, {"hasta": "2026-07-01\n"},
+                   # digits of other alphabets are not ASCII digits
+                   {"departamento": "٠٥"}, {"desde": "٢٠٢٦-07-01"}):
         status, body, _ = call("GET /kpis/ventas", params)
         assert status == 400 and body["error"]["codigo"] == "parametro_invalido", params
 

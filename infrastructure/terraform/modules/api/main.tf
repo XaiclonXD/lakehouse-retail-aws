@@ -77,7 +77,10 @@ resource "aws_apigatewayv2_api" "http" {
     allow_origins = var.allowed_origins
     allow_methods = ["GET", "OPTIONS"]
     allow_headers = ["content-type"]
-    max_age       = 3600
+    # Browsers hide non-standard response headers from JavaScript unless they are exposed: the dashboard
+    # reads this one to show a "datos de ejemplo" notice while the API answers fixed example figures
+    expose_headers = ["x-datos-de-ejemplo"]
+    max_age        = 3600
   }
 
   tags = var.tags

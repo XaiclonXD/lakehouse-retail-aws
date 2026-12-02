@@ -13,8 +13,10 @@ import re
 import traceback
 from datetime import date
 
-DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-DEPARTAMENTO = re.compile(r"^[0-9]{2}$")
+# Always used with fullmatch: "$" also accepts a trailing newline, and "\d" matches digits of other
+# alphabets; the contract allows only ASCII digits
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+DEPARTAMENTO = re.compile(r"[0-9]{2}")
 MAX_LEN = {"zona": 6, "formato_tienda": 10, "canal": 3}
 FILTERS = ("desde", "hasta", "zona", "departamento", "formato_tienda", "canal")
 
@@ -40,7 +42,7 @@ def parse_filters(params):
     f = {k: (params.get(k) or None) for k in FILTERS}
     for k in ("desde", "hasta"):
         if f[k] is not None:
-            if not DATE.match(f[k]):
+            if not DATE.fullmatch(f[k]):
                 raise ParametroInvalido(f"'{k}' debe tener el formato YYYY-MM-DD.")
             try:
                 date.fromisoformat(f[k])
@@ -48,7 +50,7 @@ def parse_filters(params):
                 raise ParametroInvalido(f"'{k}' no es una fecha válida.") from None
     if f["desde"] and f["hasta"] and f["desde"] > f["hasta"]:
         raise ParametroInvalido("'desde' no puede ser posterior a 'hasta'.")
-    if f["departamento"] is not None and not DEPARTAMENTO.match(f["departamento"]):
+    if f["departamento"] is not None and not DEPARTAMENTO.fullmatch(f["departamento"]):
         raise ParametroInvalido("'departamento' debe ser un código DANE de 2 dígitos, como \"05\".")
     for k, n in MAX_LEN.items():
         if f[k] is not None and len(f[k]) > n:
