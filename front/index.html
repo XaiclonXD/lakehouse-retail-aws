@@ -16,7 +16,10 @@ header{padding:20px clamp(14px,3vw,32px) 8px;display:flex;flex-wrap:wrap;gap:8px
 h1{font-size:clamp(22px,3vw,30px);margin:0;font-weight:700;letter-spacing:-.02em}
 .note{color:var(--mut);font-size:13px}
 .note b{color:var(--bad)}
-.filters{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--bg);padding:10px clamp(14px,3vw,32px);display:flex;flex-wrap:wrap;gap:10px;border-bottom:1px solid var(--line)}
+.filters{background:var(--bg);padding:10px clamp(14px,3vw,32px);display:flex;flex-wrap:wrap;gap:10px;border-bottom:1px solid var(--line)}
+.fbar{display:flex;align-items:center;gap:12px;padding:6px clamp(14px,3vw,32px)}
+#btn-filtros{font:inherit;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:8px 14px;cursor:pointer}
+.filters[hidden]{display:none}
 .filters label{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px;flex:1 1 140px;min-width:130px}
 select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
 select:focus-visible,button:focus-visible{outline:2px solid var(--p);outline-offset:2px}
@@ -27,7 +30,7 @@ h2{font-size:15px;margin:0 0 2px;font-weight:600}
 .sub{color:var(--mut);font-size:12.5px;margin:0 0 12px}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;grid-column:span 12;background:none;border:0;padding:0}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
-.kpi:nth-child(1){border-left:5px solid #fdc70f}.kpi:nth-child(2){border-left:5px solid var(--p)}.kpi:nth-child(3){border-left:5px solid var(--bad)}.kpi:nth-child(4){border-left:5px solid var(--g)}
+.kpi:nth-child(1){border-left:5px solid #fdc70f}.kpi:nth-child(2){border-left:5px solid var(--p)}.kpi:nth-child(3){border-left:5px solid var(--bad)}.kpi:nth-child(4){border-left:5px solid var(--g)}.kpi:nth-child(5){border-left:5px solid var(--heat1)}
 .kpi span{color:var(--mut);font-size:12.5px}
 .kpi strong{display:block;font-size:clamp(22px,2.6vw,30px);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 .row{display:grid;grid-template-columns:minmax(90px,150px) 1fr auto;gap:8px;align-items:center;margin:6px 0;font-size:13px}
@@ -71,12 +74,17 @@ footer{padding:0 clamp(14px,3vw,32px) 24px}
   <h1>Ventas de la cadena · Colombia</h1>
   <div class="note" id="aviso"></div>
 </header>
-<div class="filters" role="group" aria-label="Filtros">
+<div class="fbar">
+  <button id="btn-filtros" aria-expanded="false" aria-controls="panel-filtros">Filtros <span id="n-filtros"></span></button>
+  <span class="note" id="resumen-filtros"></span>
+</div>
+<div class="filters" id="panel-filtros" role="group" aria-label="Filtros" hidden>
   <label>Periodo<select id="f-mes"></select></label>
   <label>Zona<select id="f-zona"></select></label>
   <label>Departamento<select id="f-dep"></select></label>
   <label>Formato de tienda<select id="f-fmt"></select></label>
   <label>Canal<select id="f-can"></select></label>
+  <button type="button" id="limpiar-filtros">Limpiar</button>
 </div>
 <main id="app" aria-live="polite"></main>
 <footer><button class="link" id="sim-err">Probar estado de error</button> <span class="note">· Mapa de Colombia: <a href="https://simplemaps.com">Simplemaps</a></span></footer>
@@ -121,7 +129,27 @@ opts($("#f-zona"),uniq("zona"),"Todas las zonas");
 opts($("#f-dep"),uniq("dep"),"Todos los departamentos");
 opts($("#f-fmt"),uniq("fmt"),"Todos los formatos");
 opts($("#f-can"),Object.keys(CANALES),"Todos los canales");
-[["mes","f-mes"],["zona","f-zona"],["dep","f-dep"],["fmt","f-fmt"],["can","f-can"]].forEach(([k,id])=>$("#"+id).addEventListener("change",e=>{st[k]=e.target.value;load()}));
+let _t; const recargar=()=>{clearTimeout(_t);_t=setTimeout(load,400)};
+[["mes","f-mes"],["zona","f-zona"],["dep","f-dep"],["fmt","f-fmt"],["can","f-can"]].forEach(([k,id])=>$("#"+id).addEventListener("change",e=>{st[k]=e.target.value;pintarFiltros();recargar()}));
+
+const NOMBRES={mes:"Periodo",zona:"Zona",dep:"Departamento",fmt:"Formato",can:"Canal"};
+function pintarFiltros(){
+  const act=Object.keys(NOMBRES).filter(k=>st[k]!=="all");
+  $("#n-filtros").textContent=act.length?`(${act.length})`:"";
+  $("#resumen-filtros").textContent=act.length
+    ?`${act.length} filtro${act.length>1?"s":""} activo${act.length>1?"s":""}: `+act.map(k=>NOMBRES[k]).join(", ")
+    :"Sin filtros";
+}
+$("#btn-filtros").onclick=()=>{
+  const p=$("#panel-filtros"), abrir=p.hidden;
+  p.hidden=!abrir;
+  $("#btn-filtros").setAttribute("aria-expanded",abrir);
+};
+$("#limpiar-filtros").onclick=()=>{
+  Object.keys(NOMBRES).forEach(k=>{st[k]="all"; $("#f-"+k).value="all"});
+  pintarFiltros(); load();
+};
+pintarFiltros();
 
 /* ---------- Cálculo (simula lo que devolvería la API) ---------- */
 function calc(){
@@ -197,8 +225,17 @@ function render(){
   const tot=(sel.length?sel:c.tiendas).reduce((s,t)=>s+t.venta,0);
   const cell=(d,h)=>diaF[d]*perfil[st.fest](h);
   const cm=Math.max(...DIAS.flatMap((_,d)=>HORAS.map(h=>cell(d,h))));
+  const NIV=[[.35,"#b6d93b","Baja"],[.6,"#fdc70f","Media"],[.8,"#f39a2b","Alta"],[1.01,"#f4604f","Muy alta"]];
+  const nivel=k=>NIV.find(n=>k<n[0]);
+  const franja=k=>money(tot/80*k);
+  const rangos=[
+    `menos de ${franja(NIV[0][0])}`,
+    `${franja(NIV[0][0])} – ${franja(NIV[1][0])}`,
+    `${franja(NIV[1][0])} – ${franja(NIV[2][0])}`,
+    `más de ${franja(NIV[2][0])}`
+  ];
   let g=`<div></div>${HORAS.map(h=>`<div>${h}</div>`).join("")}`;
-  DIAS.forEach((n,d)=>{g+=`<div>${n}</div>`+HORAS.map(h=>{const k=cell(d,h)/cm;return`<div title="${n} ${h}:00 · ${money(tot/80*k)}" style="background:color-mix(in srgb,var(--heat1) ${Math.round(8+k*92)}%,var(--heat0))"></div>`}).join("")});
+  DIAS.forEach((n,d)=>{g+=`<div>${n}</div>`+HORAS.map(h=>{const k=cell(d,h)/cm,nv=nivel(k);return`<div title="${n} ${h}:00 · ${nv[2]} · ${money(tot/80*k)}" style="background:${nv[1]}"></div>`}).join("")});
   // cumplimiento
   const cum=sorted.slice().sort((x,y)=>y.venta/y.meta-x.venta/x.meta).map(t=>{const r=t.venta/t.meta;return`<div class="row"><span class="n" title="${esc(t.nombre)}">${esc(t.nombre)}</span><div class="bar"><i class="${r<1?"a":""}" style="width:${Math.min(100,r*100/1.2)}%"></i></div><span class="v meter" style="color:${r>=1?"var(--ok)":"var(--bad)"}">${pct(r)}</span></div>`}).join("");
   // productos
@@ -219,6 +256,7 @@ function render(){
     <div class="kpi"><span>Facturas</span><strong>${N.format(c.facturas)}</strong></div>
     <div class="kpi"><span>Ticket promedio</span><strong>$ ${N.format(c.ticket)}</strong></div>
     <div class="kpi"><span>Unidades por ticket</span><strong>${D.format(c.upt)}</strong></div>
+    <div class="kpi"><span>Cumplimiento de la meta</span><strong>${pct(ratio)}</strong></div>
   </section>
   <section class="s4"><h2>Cumplimiento global</h2><p class="sub">Venta real frente a la meta del periodo</p>${gaugeSvg}</section>
   <section class="s8"><h2>Evolución mensual</h2><p class="sub">Julio – noviembre, con los filtros aplicados</p>${trendSvg}<div class="leg"><span style="--c:#1f6fb8">Venta real</span><span style="--c:#fdc70f">Meta</span></div></section>
@@ -233,9 +271,11 @@ function render(){
   <section class="s8"><h2>Horas pico por día</h2><p class="sub">Intensidad de ventas por día y hora</p>
     <div class="seg" role="group" aria-label="Tipo de día"><button aria-pressed="${st.fest==="n"}" data-fest="n">Días normales</button><button aria-pressed="${st.fest==="f"}" data-fest="f">Festivos</button></div>
     <label class="note" style="display:block;margin-bottom:8px">Tienda <select id="f-t"><option value="all">Todas</option>${c.tiendas.map(t=>`<option value="${t.id}" ${st.tienda==t.id?"selected":""}>${esc(t.nombre)}</option>`).join("")}</select></label>
-    <div class="hm"><div class="grid">${g}</div></div></section>
+    <div class="hm"><div class="grid">${g}</div></div>
+    <div class="leg" style="margin-top:12px" aria-label="Escala de intensidad">${NIV.map((n,i)=>`<span style="--c:${n[1]}"><b>${n[2]}</b>: ${rangos[i]}</span>`).join("")}</div>
+    <p class="note" style="margin:6px 0 0">Venta estimada por franja de una hora.</p></section>
   <section class="s4"><h2>Productos</h2><p class="sub">Peso de la marca propia: <b>${pct(propia)}</b> de la venta</p><h2 style="font-size:13px">Categorías</h2>${cats}<h2 style="font-size:13px;margin-top:14px">Marcas</h2>${marcas}</section>`;
-  app.querySelectorAll("[data-dep]").forEach(p=>{const f=()=>{st.dep=st.dep===p.dataset.dep?"all":p.dataset.dep;$("#f-dep").value=st.dep;load()};p.onclick=f;p.onkeydown=e=>{if(e.key==="Enter")f()}});
+  app.querySelectorAll("[data-dep]").forEach(p=>{const f=()=>{st.dep=st.dep===p.dataset.dep?"all":p.dataset.dep;$("#f-dep").value=st.dep;pintarFiltros();recargar()};p.onclick=f;p.onkeydown=e=>{if(e.key==="Enter")f()}});
   app.querySelectorAll("[data-rank]").forEach(b=>b.onclick=()=>{st.rank=b.dataset.rank;render()});
   app.querySelectorAll("[data-fest]").forEach(b=>b.onclick=()=>{st.fest=b.dataset.fest;render()});
   const ft=$("#f-t");if(ft)ft.onchange=e=>{st.tienda=e.target.value;render()};
@@ -257,7 +297,7 @@ async function pedirApi(){
   const q=new URLSearchParams({desde,hasta});
   if(st.dep!=="all"&&DANE[st.dep]) q.set("departamento",DANE[st.dep]);
   const r=await fetch(`${API_URL}/kpis/ventas?${q}`);
-  if(!r.ok) throw new Error("HTTP "+r.status);
+  if(!r.ok){const e=new Error("HTTP "+r.status);e.status=r.status;throw e}
   ejemplo=r.headers.get("x-datos-de-ejemplo")==="true";
   api=await r.json();
 }
@@ -272,16 +312,20 @@ function aplicarApi(c){
 /* ---------- Carga, error y reintento ---------- */
 let forceErr=false;
 function load(){
-  $("#app").innerHTML=`<section class="kpis">${"<div class='kpi'><div class='skel' style='width:60%'></div><div class='skel' style='height:28px'></div></div>".repeat(4)}</section>`+
+  $("#app").innerHTML=`<section class="kpis">${"<div class='kpi'><div class='skel' style='width:60%'></div><div class='skel' style='height:28px'></div></div>".repeat(5)}</section>`+
    [6,6,4,4,4].map(s=>`<section class="s${s}"><div class="skel" style="width:40%"></div><div class="skel"></div><div class="skel"></div><div class="skel" style="width:80%"></div></section>`).join("");
   const pedido=forceErr?(forceErr=false,Promise.reject(new Error("simulado"))):pedirApi();
   pedido.then(()=>{
-    $("#aviso").innerHTML=ejemplo
-      ?"<b>Datos de ejemplo.</b> Tarjetas y cumplimiento vienen de la API (cifras de ejemplo); el resto del tablero es simulado."
-      :"Tarjetas y cumplimiento vienen de la API; el resto del tablero es simulado.";
+    const sinEnviar=st.zona!=="all"||st.fmt!=="all"||st.can!=="all";
+    $("#aviso").innerHTML=(ejemplo?"<b>Datos de ejemplo.</b> ":"")+
+      "Tarjetas y cumplimiento vienen de la API; el resto del tablero es simulado."+
+      (sinEnviar?" Zona, formato y canal aún no se envían a la API.":"");
     render();
-  }).catch(()=>{
-    $("#app").innerHTML=`<div class="err" role="alert"><b>No pudimos cargar los datos.</b><br>La API no respondió. Revisa tu conexión e inténtalo de nuevo.<br><button id="retry">Reintentar</button></div>`;
+  }).catch(err=>{
+    const msg=err.status===429?"Demasiadas peticiones seguidas. Espera un momento y reintenta."
+             :err.status===400?"Algún filtro no es válido para la API."
+             :"La API no respondió. Revisa tu conexión e inténtalo de nuevo.";
+    $("#app").innerHTML=`<div class="err" role="alert"><b>No pudimos cargar los datos.</b><br>${msg}<br><button id="retry">Reintentar</button></div>`;
     $("#retry").onclick=load;
   });
 }
