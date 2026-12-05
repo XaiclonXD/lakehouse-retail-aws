@@ -1,9 +1,9 @@
 """Dashboard API (behind API Gateway). Contract: docs/openapi.yaml.
 
-PROVISIONAL: answers /kpis/ventas with fixed EXAMPLE figures in the exact contract shape, so the
+PROVISIONAL: answers the endpoints of the contract with fixed EXAMPLE figures in the exact contract shape, so the
 front end can integrate before the Neon dw exists. The response carries the header
 `X-Datos-De-Ejemplo: true` while that is so. The real implementation (parametrised SQL over the
-dw aggregates with the read-only user) replaces build_ventas() once the dw is loaded (task F2).
+dw aggregates with the read-only user) replaces build_*() once the dw is loaded (task F2).
 
 Filters are validated here exactly as the contract says, so a bad request already gets the
 contract's 400 and the front end can rely on it.
