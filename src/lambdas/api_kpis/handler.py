@@ -227,6 +227,45 @@ def build_horas_pico(filters, tipo_dia, cod_tienda):
     return {"filtros": f, "tipo_dia": tipo_dia, "cod_tienda": cod_tienda, "celdas": celdas}
 
 
+def build_productos(filters):
+    """EXAMPLE figures with the contract's shape (docs/openapi.yaml, /kpis/productos)."""
+    f = aplicar(filters, "productos")  # agg_ventas_categoria y agg_ventas_marca admiten los seis filtros
+    total = 1200000000
+    categorias = [
+        ("Abarrotes", 288000000),
+        ("Lácteos y huevos", 168000000),
+        ("Frutas y verduras", 156000000),
+        ("Carnes y pescados", 144000000),
+        ("Aseo del hogar", 120000000),
+        ("Bebidas", 120000000),
+        ("Cuidado personal", 96000000),
+        ("Otros", 108000000),
+    ]
+    marcas = [
+        # nombre, venta_neta, es_marca_propia
+        ("Marca propia Casa Verde", 228000000, True),
+        ("Marca propia Casa Verde Hogar", 132000000, True),
+        ("Alpina", 96000000, False),
+        ("Colanta", 84000000, False),
+        ("Postobón", 72000000, False),
+        ("Familia", 60000000, False),
+        ("Nestlé", 60000000, False),
+        ("Colgate-Palmolive", 48000000, False),
+    ]
+    principales = sorted(marcas, key=lambda m: m[1], reverse=True)[:10]  # el contrato admite máximo 10
+    return {
+        "filtros": f,
+        "categorias": [
+            {"nombre": n, "venta_neta": v, "participacion": round(v / total, 4)} for n, v in categorias
+        ],
+        "marcas": [
+            {"nombre": n, "venta_neta": v, "participacion": round(v / total, 4), "es_marca_propia": propia}
+            for n, v, propia in principales
+        ],
+        "participacion_marca_propia": round(sum(v for _, v, propia in marcas if propia) / total, 4),
+    }
+
+
 def handler(event, context):
     route = (event or {}).get("routeKey", "")
     try:
@@ -245,6 +284,8 @@ def handler(event, context):
             filters = parse_filters(params)
             tipo_dia, cod_tienda = parse_horas_pico(params)
             return _response(200, build_horas_pico(filters, tipo_dia, cod_tienda), example=True)
+        if route == "GET /kpis/productos":
+            return _response(200, build_productos(parse_filters(event.get("queryStringParameters"))), example=True)
         return _error(404, "no_encontrado", "La ruta no existe.")
     except ParametroInvalido as e:
         return _error(400, "parametro_invalido", str(e))

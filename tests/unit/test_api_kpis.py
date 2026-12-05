@@ -150,5 +150,33 @@ def test_horas_pico_invalid_params_get_the_contract_400():
         assert status == 400 and body["error"]["codigo"] == "parametro_invalido", params
 
 
+def test_productos_has_the_contract_shape():
+    status, body, headers = call("GET /kpis/productos")
+    assert status == 200
+    assert set(body) == {"filtros", "categorias", "marcas", "participacion_marca_propia"}
+    for c in body["categorias"]:
+        assert set(c) == {"nombre", "venta_neta", "participacion"}
+    for m in body["marcas"]:
+        assert set(m) == {"nombre", "venta_neta", "participacion", "es_marca_propia"}
+    assert 0 <= body["participacion_marca_propia"] <= 1
+    assert headers["x-datos-de-ejemplo"] == "true"
+
+
+def test_productos_categories_add_up_to_one():
+    _, body, _ = call("GET /kpis/productos")
+    assert abs(sum(c["participacion"] for c in body["categorias"]) - 1) < 0.001
+
+
+def test_productos_brands_are_the_top_ten_sorted_by_sales():
+    _, body, _ = call("GET /kpis/productos")
+    ventas = [m["venta_neta"] for m in body["marcas"]]
+    assert len(ventas) <= 10 and ventas == sorted(ventas, reverse=True)
+
+
+def test_productos_accepts_the_canal_filter():
+    _, body, _ = call("GET /kpis/productos", {"canal": "DOM"})
+    assert body["filtros"]["canal"] == "DOM"
+
+
 def test_unknown_route_is_404():
     assert call("GET /nada")[0] == 404
