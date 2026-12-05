@@ -164,6 +164,38 @@ def build_territorio(filters):
     return {"filtros": f, "departamentos": departamentos, "municipios": municipios}
 
 
+def _con_participacion(items):
+    """[(codigo, nombre, venta_neta)] -> lista del contrato, con participacion = venta / total."""
+    total = sum(venta for _, _, venta in items)
+    return [
+        {
+            "codigo": codigo,
+            "nombre": nombre,
+            "venta_neta": venta,
+            "participacion": round(venta / total, 4) if total else 0,
+        }
+        for codigo, nombre, venta in items
+    ]
+
+
+def build_canales_pagos(filters):
+    """EXAMPLE figures with the contract's shape (docs/openapi.yaml, /kpis/canales-pagos)."""
+    f = aplicar(filters, "canales-pagos")  # agg_pagos_dia no tiene canal: este endpoint no recibe `canal`
+    canales = [
+        ("TFI", "Tienda física", 936000000),
+        ("DOM", "Domicilio", 168000000),
+        ("WEB", "Web y app", 96000000),
+    ]
+    medios_pago = [
+        ("TCR", "Tarjeta crédito", 336000000),
+        ("TDB", "Tarjeta débito", 348000000),
+        ("EFE", "Efectivo", 276000000),
+        ("PSE", "Transferencia / PSE", 168000000),
+        ("BON", "Bono o tarjeta regalo", 72000000),
+    ]
+    return {"filtros": f, "canales": _con_participacion(canales), "medios_pago": _con_participacion(medios_pago)}
+
+
 def handler(event, context):
     route = (event or {}).get("routeKey", "")
     try:
@@ -175,6 +207,8 @@ def handler(event, context):
             return _response(200, build_tiendas(parse_filters(event.get("queryStringParameters"))), example=True)
         if route == "GET /kpis/territorio":
             return _response(200, build_territorio(parse_filters(event.get("queryStringParameters"))), example=True)
+        if route == "GET /kpis/canales-pagos":
+            return _response(200, build_canales_pagos(parse_filters(event.get("queryStringParameters"))), example=True)
         return _error(404, "no_encontrado", "La ruta no existe.")
     except ParametroInvalido as e:
         return _error(400, "parametro_invalido", str(e))

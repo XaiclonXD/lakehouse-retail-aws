@@ -99,5 +99,27 @@ def test_territorio_ignores_the_departamento_filter():
     assert len(body["departamentos"]) > 1  # el mapa muestra todos los departamentos
 
 
+def test_canales_pagos_has_the_contract_shape():
+    status, body, headers = call("GET /kpis/canales-pagos")
+    assert status == 200
+    assert set(body) == {"filtros", "canales", "medios_pago"}
+    for fila in body["canales"] + body["medios_pago"]:
+        assert set(fila) == {"codigo", "nombre", "venta_neta", "participacion"}
+        assert len(fila["codigo"]) <= 3 and 0 <= fila["participacion"] <= 1
+    assert headers["x-datos-de-ejemplo"] == "true"
+
+
+def test_canales_pagos_participations_add_up_to_one():
+    _, body, _ = call("GET /kpis/canales-pagos")
+    for lista in (body["canales"], body["medios_pago"]):
+        assert abs(sum(fila["participacion"] for fila in lista) - 1) < 0.001
+
+
+def test_canales_pagos_ignores_the_canal_filter():
+    _, body, _ = call("GET /kpis/canales-pagos", {"canal": "DOM"})
+    assert body["filtros"]["canal"] is None
+    assert len(body["canales"]) > 1
+
+
 def test_unknown_route_is_404():
     assert call("GET /nada")[0] == 404
