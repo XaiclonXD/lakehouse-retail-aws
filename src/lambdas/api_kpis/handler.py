@@ -196,6 +196,37 @@ def build_canales_pagos(filters):
     return {"filtros": f, "canales": _con_participacion(canales), "medios_pago": _con_participacion(medios_pago)}
 
 
+# Forma del ejemplo: peso por hora (picos a las 12 y a las 18) y factor por día de la semana (1 = lunes)
+HORA_PESO = {8: 1, 9: 2, 10: 3, 11: 4, 12: 6, 13: 5, 14: 3, 15: 3, 16: 4, 17: 6, 18: 8, 19: 7, 20: 5, 21: 2}
+DIA_FACTOR = {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.1, 5: 1.3, 6: 1.6, 7: 1.4}
+
+
+def parse_horas_pico(params):
+    """Parámetros propios de /kpis/horas-pico: (tipo_dia, cod_tienda), validados contra el contrato."""
+    params = params or {}
+    tipo_dia = params.get("tipo_dia") or "normal"
+    if tipo_dia not in ("normal", "festivo"):
+        raise ParametroInvalido("'tipo_dia' debe ser \"normal\" o \"festivo\".")
+    cod_tienda = params.get("cod_tienda") or None
+    if cod_tienda is not None and len(cod_tienda) > 10:
+        raise ParametroInvalido("'cod_tienda' admite como máximo 10 caracteres.")
+    return tipo_dia, cod_tienda
+
+
+def build_horas_pico(filters, tipo_dia, cod_tienda):
+    """EXAMPLE figures with the contract's shape (docs/openapi.yaml, /kpis/horas-pico)."""
+    f = aplicar(filters, "horas-pico")  # agg_ventas_hora no tiene canal: este endpoint no recibe `canal`
+    escala = 1.2 if tipo_dia == "festivo" else 1.0
+    if cod_tienda is not None:
+        escala /= 20  # una sola tienda vende mucho menos que todas juntas
+    celdas = [
+        {"dia_semana": dia, "hora": hora, "venta_neta": round(peso * 700000 * DIA_FACTOR[dia] * escala)}
+        for dia in range(1, 8)
+        for hora, peso in HORA_PESO.items()
+    ]
+    return {"filtros": f, "tipo_dia": tipo_dia, "cod_tienda": cod_tienda, "celdas": celdas}
+
+
 def handler(event, context):
     route = (event or {}).get("routeKey", "")
     try:
@@ -209,6 +240,11 @@ def handler(event, context):
             return _response(200, build_territorio(parse_filters(event.get("queryStringParameters"))), example=True)
         if route == "GET /kpis/canales-pagos":
             return _response(200, build_canales_pagos(parse_filters(event.get("queryStringParameters"))), example=True)
+        if route == "GET /kpis/horas-pico":
+            params = event.get("queryStringParameters")
+            filters = parse_filters(params)
+            tipo_dia, cod_tienda = parse_horas_pico(params)
+            return _response(200, build_horas_pico(filters, tipo_dia, cod_tienda), example=True)
         return _error(404, "no_encontrado", "La ruta no existe.")
     except ParametroInvalido as e:
         return _error(400, "parametro_invalido", str(e))

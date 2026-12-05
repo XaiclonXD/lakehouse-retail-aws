@@ -121,5 +121,34 @@ def test_canales_pagos_ignores_the_canal_filter():
     assert len(body["canales"]) > 1
 
 
+def test_horas_pico_has_the_contract_shape():
+    status, body, headers = call("GET /kpis/horas-pico")
+    assert status == 200
+    assert set(body) == {"filtros", "tipo_dia", "cod_tienda", "celdas"}
+    assert body["tipo_dia"] == "normal" and body["cod_tienda"] is None  # valores por defecto
+    for c in body["celdas"]:
+        assert set(c) == {"dia_semana", "hora", "venta_neta"}
+        assert 1 <= c["dia_semana"] <= 7 and 0 <= c["hora"] <= 23
+    assert headers["x-datos-de-ejemplo"] == "true"
+
+
+def test_horas_pico_festivo_and_tienda_are_echoed():
+    _, normal, _ = call("GET /kpis/horas-pico")
+    _, festivo, _ = call("GET /kpis/horas-pico", {"tipo_dia": "festivo", "cod_tienda": "T001"})
+    assert festivo["tipo_dia"] == "festivo" and festivo["cod_tienda"] == "T001"
+    assert sum(c["venta_neta"] for c in festivo["celdas"]) < sum(c["venta_neta"] for c in normal["celdas"])
+
+
+def test_horas_pico_ignores_the_canal_filter():
+    _, body, _ = call("GET /kpis/horas-pico", {"canal": "DOM"})
+    assert body["filtros"]["canal"] is None
+
+
+def test_horas_pico_invalid_params_get_the_contract_400():
+    for params in ({"tipo_dia": "feriado"}, {"tipo_dia": "Normal"}, {"cod_tienda": "T" * 11}):
+        status, body, _ = call("GET /kpis/horas-pico", params)
+        assert status == 400 and body["error"]["codigo"] == "parametro_invalido", params
+
+
 def test_unknown_route_is_404():
     assert call("GET /nada")[0] == 404
