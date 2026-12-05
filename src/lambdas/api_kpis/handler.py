@@ -58,6 +58,22 @@ def parse_filters(params):
     return f
 
 
+# Filtros que admite cada endpoint (docs/openapi.yaml); el resto viaja en null
+TODOS = ("desde", "hasta", "zona", "departamento", "formato_tienda", "canal")
+ADMITE = {
+    "tiendas": TODOS,
+    "territorio": ("desde", "hasta", "zona", "formato_tienda", "canal"),
+    "canales-pagos": ("desde", "hasta", "zona", "departamento", "formato_tienda"),
+    "horas-pico": ("desde", "hasta", "zona", "departamento", "formato_tienda"),
+    "productos": TODOS,
+}
+
+
+def aplicar(filters, endpoint):
+    """Deja solo los filtros que el endpoint admite; los demás quedan en None."""
+    return {k: (v if k in ADMITE[endpoint] else None) for k, v in filters.items()}
+
+
 def build_ventas(filters):
     """EXAMPLE figures with the contract's shape (docs/openapi.yaml, /kpis/ventas)."""
     con_canal = filters["canal"] is not None  # fact_metas has no channel: meta is null when filtering by canal
@@ -76,6 +92,78 @@ def build_ventas(filters):
     }
 
 
+def _horario(apertura, cierre, es_24h=False):
+    """Mismo horario los siete días (ejemplo). Si es_24h, las horas van en null."""
+    return [
+        {
+            "dia_semana": d,
+            "hora_apertura": None if es_24h else apertura,
+            "hora_cierre": None if es_24h else cierre,
+            "es_24h": es_24h,
+        }
+        for d in range(1, 8)
+    ]
+
+
+def build_tiendas(filters):
+    """EXAMPLE figures with the contract's shape (docs/openapi.yaml, /kpis/tiendas)."""
+    f = aplicar(filters, "tiendas")
+    con_canal = f["canal"] is not None  # fact_metas has no channel: meta is null when filtering by canal
+    ejemplo = [
+        # cod, nombre, formato, cod_zona, zona, cod_municipio, municipio, departamento, area_m2, venta, meta, horario
+        ("T001", "Bucaramanga Cabecera", "HIPER", "Z03", "Nororiente", "68001", "Bucaramanga", "Santander",
+         2400, 120000000, 115000000, _horario("08:00", "21:00")),
+        ("T012", "Pamplona", "EXPR", "Z03", "Nororiente", "54518", "Pamplona", "Norte de Santander",
+         None, 12000000, 12500000, _horario(None, None, es_24h=True)),
+        ("T020", "Medellín El Poblado", "SUPER", "Z01", "Noroccidente", "05001", "Medellín", "Antioquia",
+         1800, 90000000, 100000000, _horario("07:00", "22:00")),
+    ]
+    tiendas = []
+    for cod, nombre, formato, cod_zona, zona, cod_mun, mun, dep, area, venta, meta, horario in ejemplo:
+        meta = None if con_canal else meta
+        tiendas.append({
+            "cod_tienda": cod,
+            "nombre": nombre,
+            "estado": "A",
+            "formato_tienda": formato,
+            "cod_zona": cod_zona,
+            "zona": zona,
+            "cod_municipio": cod_mun,
+            "municipio": mun,
+            "cod_departamento": cod_mun[:2],  # los 2 primeros dígitos del código DANE del municipio
+            "departamento": dep,
+            "area_venta_m2": area,
+            "venta_neta": venta,
+            "meta": meta,
+            "cumplimiento": round(venta / meta, 4) if meta else None,
+            "venta_por_m2": round(venta / area) if area else None,
+            "horario": horario,
+        })
+    return {"filtros": f, "tiendas": tiendas}
+
+
+def build_territorio(filters):
+    """EXAMPLE figures with the contract's shape (docs/openapi.yaml, /kpis/territorio)."""
+    f = aplicar(filters, "territorio")  # este endpoint no recibe `departamento`
+    municipios = [
+        {"cod_municipio": "05001", "nombre": "Medellín", "cod_departamento": "05", "venta_neta": 210000000},
+        {"cod_municipio": "11001", "nombre": "Bogotá", "cod_departamento": "11", "venta_neta": 330000000},
+        {"cod_municipio": "54518", "nombre": "Pamplona", "cod_departamento": "54", "venta_neta": 12000000},
+        {"cod_municipio": "68001", "nombre": "Bucaramanga", "cod_departamento": "68", "venta_neta": 120000000},
+        {"cod_municipio": "68276", "nombre": "Floridablanca", "cod_departamento": "68", "venta_neta": 65000000},
+    ]
+    nombres = {"05": "Antioquia", "11": "Bogotá D.C.", "54": "Norte de Santander", "68": "Santander"}
+    por_departamento = {}
+    for m in municipios:
+        cod = m["cod_departamento"]
+        por_departamento[cod] = por_departamento.get(cod, 0) + m["venta_neta"]
+    departamentos = [
+        {"cod_departamento": cod, "nombre": nombres[cod], "venta_neta": venta}
+        for cod, venta in sorted(por_departamento.items())
+    ]
+    return {"filtros": f, "departamentos": departamentos, "municipios": municipios}
+
+
 def handler(event, context):
     route = (event or {}).get("routeKey", "")
     try:
@@ -83,6 +171,10 @@ def handler(event, context):
             return _response(200, {"estado": "ok"})
         if route == "GET /kpis/ventas":
             return _response(200, build_ventas(parse_filters(event.get("queryStringParameters"))), example=True)
+        if route == "GET /kpis/tiendas":
+            return _response(200, build_tiendas(parse_filters(event.get("queryStringParameters"))), example=True)
+        if route == "GET /kpis/territorio":
+            return _response(200, build_territorio(parse_filters(event.get("queryStringParameters"))), example=True)
         return _error(404, "no_encontrado", "La ruta no existe.")
     except ParametroInvalido as e:
         return _error(400, "parametro_invalido", str(e))

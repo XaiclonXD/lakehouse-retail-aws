@@ -6,6 +6,6 @@ module "api" {
   lambda_zip      = "${local.lambda_dist}/api_kpis.zip"
   allowed_origins = var.api_allowed_origins
   # Avance 2 endpoints; the rest of the contract is added as the Lambda implements them
-  routes = ["/health", "/kpis/ventas"]
+  routes = ["/health", "/kpis/ventas", "/kpis/tiendas", "/kpis/territorio"]
   tags   = local.tags
 }
