@@ -8,6 +8,11 @@ variable "glue_job_arns" {
   type        = list(string)
 }
 
+variable "landing_crawler_arn" {
+  description = "Landing crawler the pipeline runs before to_bronze"
+  type        = string
+}
+
 variable "ingest_drive_arn" {
   description = "ingest_drive Lambda the pipeline invokes"
   type        = string
