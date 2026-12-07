@@ -104,13 +104,12 @@ module "glue" {
 module "step_functions" {
   source = "./modules/step_functions"
 
-  environment         = var.environment
-  glue_job_arns       = values(module.glue.job_arns)
-  landing_crawler_arn = module.glue.crawler_arns["landing"]
-  ingest_drive_arn    = aws_lambda_function.ingest_drive.arn
-  state_table_arn     = aws_dynamodb_table.pipeline_state.arn
-  state_table_name    = aws_dynamodb_table.pipeline_state.name
-  tags                = local.tags
+  environment      = var.environment
+  glue_job_arns    = values(module.glue.job_arns)
+  ingest_drive_arn = aws_lambda_function.ingest_drive.arn
+  state_table_arn  = aws_dynamodb_table.pipeline_state.arn
+  state_table_name = aws_dynamodb_table.pipeline_state.name
+  tags             = local.tags
 }
 
 resource "aws_athena_workgroup" "lakehouse" {

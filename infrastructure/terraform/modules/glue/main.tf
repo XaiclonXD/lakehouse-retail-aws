@@ -16,7 +16,7 @@ locals {
       "--user-jars-first" = "true"
     }
     to_bronze = {
-      "--landing_database" = aws_glue_catalog_database.layer["landing"].name
+      "--lakehouse_bucket" = var.lakehouse_bucket
       "--bronze_database"  = aws_glue_catalog_database.layer["bronze"].name
       "--datalake-formats" = "iceberg"
       # Glue takes a single --conf key, so the other Spark properties ride inside its value

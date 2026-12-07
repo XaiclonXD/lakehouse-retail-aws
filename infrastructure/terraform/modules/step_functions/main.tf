@@ -19,21 +19,13 @@ data "aws_iam_policy_document" "assume_role" {
   }
 }
 
-# Run the Glue jobs (Get/BatchStop are what the .sync integration polls and cancels with), run the landing crawler and invoke ingest_drive
+# Run the Glue jobs (Get/BatchStop are what the .sync integration polls and cancels with) and invoke ingest_drive
 data "aws_iam_policy_document" "pipeline" {
   statement {
     sid       = "RunGlueJobs"
     effect    = "Allow"
     actions   = ["glue:StartJobRun", "glue:GetJobRun", "glue:GetJobRuns", "glue:BatchStopJobRun"]
     resources = var.glue_job_arns
-  }
-
-  # No .sync integration for crawlers: the pipeline starts it and polls GetCrawler until it is READY
-  statement {
-    sid       = "RunLandingCrawler"
-    effect    = "Allow"
-    actions   = ["glue:StartCrawler", "glue:GetCrawler"]
-    resources = [var.landing_crawler_arn]
   }
 
   statement {
