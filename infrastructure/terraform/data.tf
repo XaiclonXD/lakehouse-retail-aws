@@ -105,17 +105,12 @@ data "aws_iam_policy_document" "lambda_secrets_access" {
   }
 }
 
-# Lambda S3 access: ingest_drive writes to landing/, xlsx_to_csv reads and writes there and deletes the .xlsx
+# Lambda S3 access: ingest_drive writes to landing/, xlsx_to_csv reads and writes there.
+# No delete: landing is immutable
 data "aws_iam_policy_document" "lambda_s3_access" {
   statement {
     effect    = "Allow"
     actions   = ["s3:GetObject", "s3:PutObject"]
     resources = ["${local.bucket_arns.lakehouse}/landing/*"]
-  }
-  # xlsx_to_csv removes the source .xlsx once converted
-  statement {
-    effect    = "Allow"
-    actions   = ["s3:DeleteObject"]
-    resources = ["${local.bucket_arns.lakehouse}/landing/*.xlsx"]
   }
 }
