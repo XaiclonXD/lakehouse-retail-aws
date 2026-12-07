@@ -25,7 +25,8 @@ info:
       dimensiones del `dw`, nunca sobre el detalle de ventas.
 
     **Filtros que admite cada tabla agregada**
-    - `agg_ventas_dia` (fecha, tienda, canal, categoría): admite los cinco filtros.
+    - `agg_ventas_dia` (fecha, tienda, canal): admite los cinco filtros.
+    - `agg_ventas_categoria` y `agg_ventas_marca` (fecha, tienda, canal, categoría o marca): admiten los cinco filtros.
     - `agg_ventas_hora` (fecha, hora, tienda): **no tiene canal**.
     - `agg_pagos_dia` (fecha, tienda, medio de pago): **no tiene canal**.
     - `fact_metas` (tienda × mes): **no tiene canal**; la meta no se reparte por canal.
@@ -83,9 +84,8 @@ paths:
         Con el filtro `canal` la meta no existe, y `meta`, `razon` y la meta de cada mes
         llegan en `null`.
 
-        Ojo con `num_facturas`: como `agg_ventas_dia` tiene la categoría en su grano,
-        una factura con productos de varias categorías aparece en cada una. Los KPIs de
-        este endpoint deben calcularse sin desglosar por categoría.
+        `num_facturas` es exacto: `agg_ventas_dia` no lleva categoría en su grano, y una
+        factura tiene un solo canal y una sola tienda, así que sumar las filas no la duplica.
       operationId: getKpisVentas
       parameters:
         - $ref: "#/components/parameters/Desde"
@@ -371,7 +371,7 @@ paths:
         Solo se incluyen las horas con ventas.
         **No recibe el filtro `canal`**: `agg_ventas_hora` no tiene canal en su grano.
         El día de la semana y la marca de festivo salen de `dim_fecha`.
-        Fuente: `agg_ventas_hora`, `dim_fecha` y `dim_hora`.
+        Fuente: `agg_ventas_hora`, `dim_fecha`, `dim_hora` y `dim_tienda` (para los filtros de zona, departamento, formato y tienda).
       operationId: getKpisHorasPico
       parameters:
         - $ref: "#/components/parameters/Desde"
@@ -456,10 +456,8 @@ paths:
       description: |
         **Después del Avance 2.** Alimenta las categorías, las marcas principales
         y el peso de la marca propia.
-        Las categorías salen de `agg_ventas_dia`, que ya tiene la categoría en su grano.
-        Las marcas y `participacion_marca_propia` **requieren un agregado nuevo**
-        (por ejemplo `agg_ventas_marca`), porque la marca no está en ninguna tabla agregada:
-        hay que acordarlo con Didier antes de implementarlos.
+        Fuente: `agg_ventas_categoria` (categorías) y `agg_ventas_marca` (marcas y
+        `participacion_marca_propia`); ambas admiten los cinco filtros, incluido `canal`.
         Las marcas devueltas son las principales (máximo 10).
       operationId: getKpisProductos
       parameters:
@@ -610,7 +608,7 @@ components:
       type: integer
       minimum: 1
       maximum: 7
-      description: Día de la semana, con 1 = lunes y 7 = domingo. Confirmar que `dim_fecha` y `dim_tienda_horario` usan la misma numeración.
+      description: Día de la semana, con 1 = lunes y 7 = domingo. Es la misma numeración en `dim_fecha` y `dim_tienda_horario`.
     Pesos:
       type: number
       description: Monto en pesos colombianos (COP), sin decimales.
@@ -657,7 +655,7 @@ components:
         venta_neta:
           allOf:
             - $ref: "#/components/schemas/Pesos"
-          description: Venta neta del periodo (`valor_neto`; las líneas anuladas no suman).
+          description: Venta neta del periodo (`valor_neto`, incluye IVA; las líneas anuladas no suman).
         num_facturas:
           type: integer
           minimum: 0
