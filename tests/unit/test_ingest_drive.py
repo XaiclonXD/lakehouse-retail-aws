@@ -3,6 +3,7 @@ import importlib.util
 import pathlib
 import sys
 import types
+from datetime import datetime, timezone
 from unittest import mock
 
 import pytest
@@ -32,9 +33,20 @@ def _load_handler():
 drive = _load_handler()
 
 
-def test_each_lote_lands_in_its_own_partition():
-    prefixes = drive.lote_prefixes({"lote_01": "id1", "lote_02": "id2", "lote_03": "id3"}, ["lote_01", "lote_02"])
-    assert prefixes == {"id1": "landing/lotes/lote=lote_01/", "id2": "landing/lotes/lote=lote_02/"}
+def test_each_lote_lands_in_its_own_partition_by_day():
+    prefixes = drive.lote_prefixes({"lote_01": "id1", "lote_02": "id2", "lote_03": "id3"}, ["lote_01", "lote_02"],
+                                   "2026-12-07")
+    assert prefixes == {"id1": "landing/lotes/lote=lote_01/ingest_date=2026-12-07/",
+                        "id2": "landing/lotes/lote=lote_02/ingest_date=2026-12-07/"}
+
+
+def test_ingest_day_comes_from_the_event_else_today_and_must_be_a_date():
+    now = datetime(2026, 12, 7, 23, 59, tzinfo=timezone.utc)
+    assert drive.ingest_day({"ingest_date": "2026-12-06"}, now) == "2026-12-06"
+    assert drive.ingest_day({}, now) == "2026-12-07"
+    for bad in ("../../x", "2026-13-01", "hoy"):
+        with pytest.raises(ValueError):
+            drive.ingest_day({"ingest_date": bad}, now)
 
 
 def test_only_unsynced_lotes_are_copied_whole():

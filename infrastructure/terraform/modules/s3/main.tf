@@ -98,7 +98,8 @@ resource "aws_s3_bucket_lifecycle_configuration" "lakehouse" {
 
   dynamic "rule" {
     for_each = {
-      landing = { days = 30, storage_class = "GLACIER" }
+      # Instant Retrieval: Glue reads it directly, so bronze can reprocess any day without a restore
+      landing = { days = 30, storage_class = "GLACIER_IR" }
       bronze  = { days = 90, storage_class = "STANDARD_IA" }
       silver  = { days = 60, storage_class = "STANDARD_IA" }
       gold    = { days = 90, storage_class = "STANDARD_IA" }

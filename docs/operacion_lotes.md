@@ -1,31 +1,42 @@
 # Operación de los lotes en landing
 
-Cada lote aterriza en su propia partición, `landing/lotes/lote=<lote>/<archivo>`, para que bronze
-sepa de qué lote viene cada fila (`_lote`) y archivos con el mismo nombre no se sobrescriban.
+Cada lote aterriza en su propia partición y en la carpeta del día en que se copió, para que bronze
+sepa de qué lote y de qué día viene cada fila (`_lote`, `_fecha_ingesta`). Landing es inmutable: un
+archivo que cambia en Drive se copia otra vez en la carpeta del nuevo día, sin pisar la anterior.
 
 ```
-landing/lotes/lote=lote_01/   4 CSV
-landing/lotes/lote=lote_02/   2 JSON Lines
-landing/lotes/lote=lote_03/   CSV regional (solo el día de la sustentación)
+landing/lotes/lote=lote_01/ingest_date=<día>/   4 CSV
+landing/lotes/lote=lote_02/ingest_date=<día>/   2 JSON Lines
+landing/lotes/lote=lote_03/ingest_date=<día>/   CSV regional (solo el día de la sustentación)
+landing/catalogos/ingest_date=<día>/            catálogos; cada .xlsx queda junto a su CSV
 ```
 
-Bronze lee únicamente `landing/lotes/lote=*/`.
+`to_bronze` lee solo las carpetas `ingest_date=<día de la ejecución>/`. Cada nombre de archivo es
+una tabla de bronze (`lotes_<archivo>`, `catalogos_<archivo>`), así que un archivo nuevo no
+requiere cambios en el job.
 
-## Migración desde la ruta plana (una sola vez)
+## Migración a las carpetas por fecha (una sola vez, después de desplegar)
 
-El lote 1 se aterrizó antes de que existieran las particiones, en `landing/lotes/<archivo>`. Como ya
-figura en `synced_lotes` (DynamoDB), la Lambda no lo vuelve a copiar sola.
+Lo que se aterrizó antes (`landing/lotes/<archivo>`, `landing/lotes/lote=<lote>/<archivo>`,
+`landing/catalogos/<archivo>`) no tiene fecha y bronze no lo lee.
 
-1. **Copiar a las particiones.** Iniciar el pipeline con la entrada
+1. **Copiar a las carpetas por fecha.** Iniciar el pipeline con la entrada
    ```json
    {"full_refresh": true}
    ```
-   Copia los lotes completos a `lote=lote_01/` y `lote=lote_02/` sin tocar el cursor de Drive.
-2. **Comprobar en S3** que `lote=lote_01/` tiene 4 archivos y `lote=lote_02/` tiene 2.
-3. **Borrar los archivos de la ruta plana**: los `.csv` y `.jsonl` que están directamente en
-   `landing/lotes/` (no las carpetas `lote=…`). Mientras existan, el crawler de landing ve cada fila
-   dos veces. El bucket tiene versionado: un borrado se deshace desde la consola de S3
+   Copia completos los lotes y la carpeta de catálogos a `ingest_date=<hoy>/`, sin tocar el cursor
+   de Drive, y en la misma ejecución `to_bronze` los carga.
+2. **Borrar las tablas viejas de bronze** (`bronze_<env>`, las que no tienen prefijo `neon_`,
+   `lotes_` ni `catalogos_`) desde la consola de Glue o con `DROP TABLE` en Athena.
+3. **Opcional:** borrar las rutas viejas sin fecha de landing. Bronze las ignora, así que pueden
+   quedarse. El bucket tiene versionado: un borrado se deshace desde la consola de S3
    (*Show versions*).
+
+## Reprocesar bronze
+
+Si se corrige `to_bronze`, se vuelve a cargar un rango de días corriendo el job de Glue con
+`--reprocesar_desde <AAAA-MM-DD>` (y opcionalmente `--ingest_date <AAAA-MM-DD>` como último día).
+Cada día del rango reemplaza su partición; los demás no se tocan.
 
 ## Día de la sustentación: lote 3
 
@@ -48,7 +59,7 @@ mejor no pasar `lotes`.
 | Campo | Valor | Efecto |
 |---|---|---|
 | (vacía) `{}` | — | Lotes por defecto, solo se copia lo nuevo o cambiado |
-| `full_refresh` | `true` (booleano JSON) | Vuelve a copiar completos los lotes pedidos. Un texto como `"true"` no cuenta |
+| `full_refresh` | `true` (booleano JSON) | Vuelve a copiar completos los lotes pedidos y los catálogos. Un texto como `"true"` no cuenta |
 | `lotes` | lista, o texto separado por comas | Reemplaza la lista por defecto; todos deben existir |
 
 ## Tiempo
