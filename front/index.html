@@ -220,6 +220,13 @@ function render(){
   const ps=pagos.reduce((s,p)=>s+p[2],0);
   const CC=["#1f6fb8","#fdc70f","#f4604f"],canalDn=donut(cans.filter(([n])=>st.can==="all"||n===st.can).map(([n,w])=>({n,v:w,c:CC[cans.findIndex(x=>x[0]===n)]})),money(c.total),"venta neta");
   const pagoDn=donut(pagos.filter(p=>p[2]>0).map(p=>({n:p[0],v:p[2],c:p[1]})),pct((pagos[0][2]+pagos[1][2])/ps),"con tarjeta");
+  const cp=apis["canales-pagos"];
+  const COL=["#1f6fb8","#fdc70f","#f4604f","#6bb58e","#4fb4d8","#a9e2f6"];
+  const canalApi=cp?donut(cp.canales.map((x,i)=>({n:x.nombre,v:x.venta_neta,c:COL[i%COL.length]})),
+    money(cp.canales.reduce((s,x)=>s+x.venta_neta,0)/1e6),"venta neta"):null;
+  const topPago=cp&&cp.medios_pago.length?cp.medios_pago.reduce((a,b)=>b.participacion>a.participacion?b:a):null;
+  const pagoApi=cp?donut(cp.medios_pago.map((x,i)=>({n:x.nombre,v:x.venta_neta,c:COL[i%COL.length]})),
+    topPago?pct(topPago.participacion):"0 %","medio principal"):null;
   // día x hora
   const sel=st.tienda==="all"?c.tiendas:c.tiendas.filter(t=>t.id==st.tienda);
   const tot=(sel.length?sel:c.tiendas).reduce((s,t)=>s+t.venta,0);
@@ -265,8 +272,8 @@ function render(){
   <section class="s6"><h2>Tamaño frente a venta</h2><p class="sub">Cada punto es una tienda; arriba y a la derecha, más grande y más rentable</p>${scatSvg}</section>
   <section class="s6"><h2>Mapa de calor por territorio</h2><p class="sub">Haz clic en un departamento para filtrar; clic de nuevo para quitar el filtro</p>${mapSvg}</section>
   <section class="s6"><h2>Tiendas abiertas ahora</h2><p class="sub">Según el horario vigente de hoy (hora de Colombia)</p>${ab}</section>
-  <section class="s4"><h2>Canal de venta</h2><p class="sub">Participación en la venta neta</p>${canalDn}</section>
-  <section class="s4"><h2>Medio de pago</h2><p class="sub">Mezcla en el periodo</p>${pagoDn}</section>
+  <section class="s4"><h2>Canal de venta</h2><p class="sub">Participación en la venta neta</p>${canalApi||canalDn}</section>
+  <section class="s4"><h2>Medio de pago</h2><p class="sub">Mezcla en el periodo</p>${pagoApi||pagoDn}</section>
   <section class="s4"><h2>Cumplimiento de la meta</h2><p class="sub">Venta real frente a la meta mensual acumulada</p>${cum}</section>
   <section class="s8"><h2>Horas pico por día</h2><p class="sub">Intensidad de ventas por día y hora</p>
     <div class="seg" role="group" aria-label="Tipo de día"><button aria-pressed="${st.fest==="n"}" data-fest="n">Días normales</button><button aria-pressed="${st.fest==="f"}" data-fest="f">Festivos</button></div>
@@ -284,7 +291,7 @@ function render(){
 const API_URL="https://evnpghy3ak.execute-api.us-east-2.amazonaws.com";
 // Códigos DANE (2 dígitos, como texto) de los departamentos del prototipo
 const DANE={"Antioquia":"05","Atlántico":"08","Bogotá D.C.":"11","Bolívar":"13","Norte de Santander":"54","Santander":"68","Valle del Cauca":"76"};
-let api=null, ejemplo=false;
+let api=null, ejemplo=false, apis={};
 
 function periodo(){
   if(st.mes==="all") return ["2026-07-01","2026-11-30"];
@@ -292,14 +299,21 @@ function periodo(){
   const ult=new Date(y,m,0).getDate();
   return [`${st.mes}-01`,`${st.mes}-${String(ult).padStart(2,"0")}`];
 }
+async function pedir(ruta,q){
+  const r=await fetch(`${API_URL}/kpis/${ruta}?${q}`);
+  if(!r.ok){const e=new Error("HTTP "+r.status);e.status=r.status;throw e}
+  return {datos:await r.json(), ejemplo:r.headers.get("x-datos-de-ejemplo")==="true"};
+}
 async function pedirApi(){
   const [desde,hasta]=periodo();
   const q=new URLSearchParams({desde,hasta});
   if(st.dep!=="all"&&DANE[st.dep]) q.set("departamento",DANE[st.dep]);
-  const r=await fetch(`${API_URL}/kpis/ventas?${q}`);
-  if(!r.ok){const e=new Error("HTTP "+r.status);e.status=r.status;throw e}
-  ejemplo=r.headers.get("x-datos-de-ejemplo")==="true";
-  api=await r.json();
+  const v=await pedir("ventas",q);          // obligatorio: si falla, el tablero muestra el error
+  api=v.datos; ejemplo=v.ejemplo;
+  apis={ventas:api};
+  const resto=["tiendas","territorio","canales-pagos","horas-pico","productos"];
+  const res=await Promise.allSettled(resto.map(r=>pedir(r,q)));   // opcionales: si fallan, queda lo simulado
+  res.forEach((x,i)=>{apis[resto[i]]=x.status==="fulfilled"?x.value.datos:null});
 }
 function aplicarApi(c){
   if(!api) return;
