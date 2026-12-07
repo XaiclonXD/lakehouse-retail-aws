@@ -230,11 +230,13 @@ function render(){
   // día x hora
   const sel=st.tienda==="all"?c.tiendas:c.tiendas.filter(t=>t.id==st.tienda);
   const tot=(sel.length?sel:c.tiendas).reduce((s,t)=>s+t.venta,0);
-  const cell=(d,h)=>diaF[d]*perfil[st.fest](h);
+  const hp=st.tienda==="all"?apis["horas-pico"]:null;   // con una tienda elegida: simulado hasta conectar /kpis/tiendas
+  const celdaApi=hp?Object.fromEntries(hp.celdas.map(x=>[x.dia_semana+"-"+x.hora,x.venta_neta/1e6])):null;
+  const cell=(d,h)=>celdaApi?(celdaApi[(d+1)+"-"+h]||0):diaF[d]*perfil[st.fest](h);
   const cm=Math.max(...DIAS.flatMap((_,d)=>HORAS.map(h=>cell(d,h))));
   const NIV=[[.35,"#b6d93b","Baja"],[.6,"#fdc70f","Media"],[.8,"#f39a2b","Alta"],[1.01,"#f4604f","Muy alta"]];
   const nivel=k=>NIV.find(n=>k<n[0]);
-  const franja=k=>money(tot/80*k);
+  const franja=k=>money(celdaApi?cm*k:tot/80*k);
   const rangos=[
     `menos de ${franja(NIV[0][0])}`,
     `${franja(NIV[0][0])} – ${franja(NIV[1][0])}`,
@@ -242,7 +244,7 @@ function render(){
     `más de ${franja(NIV[2][0])}`
   ];
   let g=`<div></div>${HORAS.map(h=>`<div>${h}</div>`).join("")}`;
-  DIAS.forEach((n,d)=>{g+=`<div>${n}</div>`+HORAS.map(h=>{const k=cell(d,h)/cm,nv=nivel(k);return`<div title="${n} ${h}:00 · ${nv[2]} · ${money(tot/80*k)}" style="background:${nv[1]}"></div>`}).join("")});
+  DIAS.forEach((n,d)=>{g+=`<div>${n}</div>`+HORAS.map(h=>{const k=cell(d,h)/cm,nv=nivel(k);return`<div title="${n} ${h}:00 · ${nv[2]} · ${franja(k)}" style="background:${nv[1]}"></div>`}).join("")});
   // cumplimiento
   const cum=sorted.slice().sort((x,y)=>y.venta/y.meta-x.venta/x.meta).map(t=>{const r=t.venta/t.meta;return`<div class="row"><span class="n" title="${esc(t.nombre)}">${esc(t.nombre)}</span><div class="bar"><i class="${r<1?"a":""}" style="width:${Math.min(100,r*100/1.2)}%"></i></div><span class="v meter" style="color:${r>=1?"var(--ok)":"var(--bad)"}">${pct(r)}</span></div>`}).join("");
   // productos
@@ -290,7 +292,7 @@ function render(){
   <section class="s4"><h2>Productos</h2><p class="sub">Peso de la marca propia: <b>${pct(propiaApi??propia)}</b> de la venta</p><h2 style="font-size:13px">Categorías</h2>${catsApi||cats}<h2 style="font-size:13px;margin-top:14px">Marcas</h2>${marcasApi||marcas}</section>`;
   app.querySelectorAll("[data-dep]").forEach(p=>{const f=()=>{st.dep=st.dep===p.dataset.dep?"all":p.dataset.dep;$("#f-dep").value=st.dep;pintarFiltros();recargar()};p.onclick=f;p.onkeydown=e=>{if(e.key==="Enter")f()}});
   app.querySelectorAll("[data-rank]").forEach(b=>b.onclick=()=>{st.rank=b.dataset.rank;render()});
-  app.querySelectorAll("[data-fest]").forEach(b=>b.onclick=()=>{st.fest=b.dataset.fest;render()});
+  app.querySelectorAll("[data-fest]").forEach(b=>b.onclick=async()=>{st.fest=b.dataset.fest;await pedirHoras();render()});
   const ft=$("#f-t");if(ft)ft.onchange=e=>{st.tienda=e.target.value;render()};
 }
 
@@ -310,6 +312,12 @@ async function pedir(ruta,q){
   if(!r.ok){const e=new Error("HTTP "+r.status);e.status=r.status;throw e}
   return {datos:await r.json(), ejemplo:r.headers.get("x-datos-de-ejemplo")==="true"};
 }
+async function pedirHoras(){
+  const [desde,hasta]=periodo();
+  const q=new URLSearchParams({desde,hasta,tipo_dia:st.fest==="f"?"festivo":"normal"});
+  if(st.dep!=="all"&&DANE[st.dep]) q.set("departamento",DANE[st.dep]);
+  try{ apis["horas-pico"]=(await pedir("horas-pico",q)).datos }catch(e){ apis["horas-pico"]=null }
+}
 async function pedirApi(){
   const [desde,hasta]=periodo();
   const q=new URLSearchParams({desde,hasta});
@@ -317,9 +325,10 @@ async function pedirApi(){
   const v=await pedir("ventas",q);          // obligatorio: si falla, el tablero muestra el error
   api=v.datos; ejemplo=v.ejemplo;
   apis={ventas:api};
-  const resto=["tiendas","territorio","canales-pagos","horas-pico","productos"];
+  const resto=["tiendas","territorio","canales-pagos","productos"];
   const res=await Promise.allSettled(resto.map(r=>pedir(r,q)));   // opcionales: si fallan, queda lo simulado
   res.forEach((x,i)=>{apis[resto[i]]=x.status==="fulfilled"?x.value.datos:null});
+  await pedirHoras();
 }
 function aplicarApi(c){
   if(!api) return;
