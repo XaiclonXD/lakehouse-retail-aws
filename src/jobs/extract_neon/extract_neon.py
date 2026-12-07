@@ -18,8 +18,11 @@ Job arguments: --neon_connection  --lakehouse_bucket  --schema  --state_table
                [--run_id  --max_retries]  [--ingest_date]
 """
 import json
+import logging
 import sys
 from datetime import date, datetime, timezone
+
+logger = logging.getLogger("extract_neon")
 
 
 def jdbc_options(connection, secret):
@@ -63,9 +66,9 @@ def extract(spark, opts, schema, landing_root, day):
             # shortcut: one JDBC partition per table (fine at ~2.4M rows); add partitionColumn/numPartitions if tables grow
             df = spark.read.format("jdbc").options(**opts).option("dbtable", f"{quote_ident(schema)}.{quote_ident(table)}").load()
             df.write.mode("overwrite").parquet(path)
-            print(f"extracted {schema}.{table} -> {path}")
-        except Exception as e:  # keep going so one bad table doesn't block the rest
-            print(f"FAILED {schema}.{table}: {e}", file=sys.stderr)
+            logger.info("extracted %s.%s -> %s", schema, table, path)
+        except Exception:  # keep going so one bad table doesn't block the rest
+            logger.exception("FAILED %s.%s", schema, table)
             failed.append(table)
 
     if failed:
@@ -118,7 +121,7 @@ def finish(table, run_id, error=None):
 def run_once(table, run_id, job_run_id, max_retries, work):
     """Runs work() unless this pipeline run's extract already SUCCEEDED. Returns whether it ran."""
     if not claim(table, run_id, job_run_id, max_retries):
-        print(f"extract for RUN#{run_id} already SUCCEEDED; skipping")
+        logger.info("extract for RUN#%s already SUCCEEDED; skipping", run_id)
         return False
     try:
         work()
@@ -138,6 +141,9 @@ def main():
 
     # JOB_RUN_ID is reserved: getResolvedOptions always parses and returns it, and asking for it again
     # registers --JOB_RUN_ID twice (ArgumentError: conflicting option string)
+    # Glue does not configure Python logging; stdout lands in the job's output log group
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout, force=True,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args = getResolvedOptions(sys.argv, ["JOB_NAME", "neon_connection", "lakehouse_bucket", "schema", "state_table"])
     # Step Functions sends both (it owns the retries, so it knows max_retries); manual runs send neither
     run = getResolvedOptions(sys.argv, ["run_id", "max_retries"]) if "--run_id" in sys.argv else None

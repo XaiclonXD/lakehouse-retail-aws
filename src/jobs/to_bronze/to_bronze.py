@@ -27,11 +27,14 @@ Job arguments: --lakehouse_bucket  --bronze_database
   [--reprocesar_desde X]   load every day from X to D instead of only D.
 The Iceberg catalog (glue_catalog) is configured by --datalake-formats and --conf in Terraform.
 """
+import logging
 import re
 import sys
 import unicodedata
 from datetime import date, datetime, timezone
 from functools import reduce
+
+logger = logging.getLogger("to_bronze")
 
 FORMATS = {"parquet": "parquet", "csv": "csv", "json": "json", "jsonl": "json", "xlsx": "xlsx"}
 
@@ -150,7 +153,7 @@ def load(spark, s3, bucket, bronze_db, desde, hasta):
     if pending:  # raising lets Step Functions retry once the conversion is done
         raise RuntimeError(f".xlsx not converted to CSV yet: {', '.join(pending)}")
     if not tables:
-        print(f"nothing landed from {desde} to {hasta}")
+        logger.info("nothing landed from %s to %s", desde, hasta)
         return []
 
     failed = []
@@ -160,9 +163,9 @@ def load(spark, s3, bucket, bronze_db, desde, hasta):
             frames = [read_unit(spark, f"s3://{bucket}", u) for u in units]
             df = reduce(lambda a, b: a.unionByName(b, allowMissingColumns=True), frames)
             write(spark, df, target)
-            print(f"loaded {len(units)} landing paths -> {target}")
-        except Exception as e:  # keep going so one bad table doesn't block the rest
-            print(f"FAILED {target}: {e}", file=sys.stderr)
+            logger.info("loaded %d landing paths -> %s", len(units), target)
+        except Exception:  # keep going so one bad table doesn't block the rest
+            logger.exception("FAILED %s", target)
             failed.append(table)
 
     if failed:
@@ -176,6 +179,9 @@ def main():
     from awsglue.utils import getResolvedOptions
     from pyspark.context import SparkContext
 
+    # Glue does not configure Python logging; stdout lands in the job's output log group
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout, force=True,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     args = getResolvedOptions(sys.argv, ["JOB_NAME", "lakehouse_bucket", "bronze_database"])
 
     def optional(name):
