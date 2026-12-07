@@ -249,6 +249,12 @@ function render(){
   const cats=donut(CATS.map((x,i)=>({n:x[0],v:x[1],c:PAL[i]})),money(c.total),"por categoría");
   const marcas=MARCAS.map(x=>bar(x[0],x[1]/.19,pct(x[1]),x[2]?"a":"")).join("");
   const propia=MARCAS.filter(x=>x[2]).reduce((s,x)=>s+x[1],0)+.11;
+  const pr=apis["productos"];
+  const catsApi=pr?donut(pr.categorias.map((x,i)=>({n:x.nombre,v:x.venta_neta,c:PAL[i%PAL.length]})),
+    money(pr.categorias.reduce((s,x)=>s+x.venta_neta,0)/1e6),"por categoría"):null;
+  const mxMarca=pr?Math.max(...pr.marcas.map(x=>x.participacion),.0001):1;
+  const marcasApi=pr?pr.marcas.map(x=>bar(x.nombre,x.participacion/mxMarca,pct(x.participacion),x.es_marca_propia?"a":"")).join(""):null;
+  const propiaApi=pr?pr.participacion_marca_propia:null;
   const ratio=(api&&api.cumplimiento.razon!=null)?api.cumplimiento.razon:c.total/c.tiendas.reduce((s,t)=>s+t.meta,0),gaugeSvg=gauge(ratio),trendSvg=trend(c.tiendas),scatSvg=scatter(c.tiendas);
   const fm=c.ms.reduce((a,m)=>a+m[2],0),cs=st.can==="all"?1:CANALES[st.can],allT=T.filter(t=>(st.zona==="all"||t.zona===st.zona)&&(st.fmt==="all"||t.fmt===st.fmt));
   const depV={},munV={};allT.forEach(t=>{const v=t.base*fm*cs;depV[t.dep]=(depV[t.dep]||0)+v;const k=t.dep+"|"+t.mun;munV[k]=(munV[k]||0)+v});
@@ -281,7 +287,7 @@ function render(){
     <div class="hm"><div class="grid">${g}</div></div>
     <div class="leg" style="margin-top:12px" aria-label="Escala de intensidad">${NIV.map((n,i)=>`<span style="--c:${n[1]}"><b>${n[2]}</b>: ${rangos[i]}</span>`).join("")}</div>
     <p class="note" style="margin:6px 0 0">Venta estimada por franja de una hora.</p></section>
-  <section class="s4"><h2>Productos</h2><p class="sub">Peso de la marca propia: <b>${pct(propia)}</b> de la venta</p><h2 style="font-size:13px">Categorías</h2>${cats}<h2 style="font-size:13px;margin-top:14px">Marcas</h2>${marcas}</section>`;
+  <section class="s4"><h2>Productos</h2><p class="sub">Peso de la marca propia: <b>${pct(propiaApi??propia)}</b> de la venta</p><h2 style="font-size:13px">Categorías</h2>${catsApi||cats}<h2 style="font-size:13px;margin-top:14px">Marcas</h2>${marcasApi||marcas}</section>`;
   app.querySelectorAll("[data-dep]").forEach(p=>{const f=()=>{st.dep=st.dep===p.dataset.dep?"all":p.dataset.dep;$("#f-dep").value=st.dep;pintarFiltros();recargar()};p.onclick=f;p.onkeydown=e=>{if(e.key==="Enter")f()}});
   app.querySelectorAll("[data-rank]").forEach(b=>b.onclick=()=>{st.rank=b.dataset.rank;render()});
   app.querySelectorAll("[data-fest]").forEach(b=>b.onclick=()=>{st.fest=b.dataset.fest;render()});
