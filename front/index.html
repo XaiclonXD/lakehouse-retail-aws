@@ -203,9 +203,10 @@ function ahora(){
 function render(){
   const c=calc(), app=$("#app"); aplicarApi(c);
   if(!c.tiendas.length){app.innerHTML=`<section class="s12" style="grid-column:span 12"><h2>Sin resultados</h2><p class="sub">Ninguna tienda cumple esos filtros. Cambia el departamento o el formato para ver datos.</p></section>`;return}
-  const sorted=[...c.tiendas].sort((a,b)=>st.rank==="total"?b.venta-a.venta:b.venta/b.m2-a.venta/a.m2);
-  const mx=st.rank==="total"?sorted[0].venta:sorted[0].venta/sorted[0].m2;
-  const rank=sorted.map(t=>bar(t.nombre,(st.rank==="total"?t.venta:t.venta/t.m2)/mx,st.rank==="total"?money(t.venta):"$ "+D.format(t.venta/t.m2)+" M/m²")).join("");
+  const pm2=t=>t.m2?t.venta/t.m2:0;   // tiendas sin área de venta quedan en 0 por m²
+  const sorted=[...c.tiendas].sort((a,b)=>st.rank==="total"?b.venta-a.venta:pm2(b)-pm2(a));
+  const mx=(st.rank==="total"?sorted[0].venta:pm2(sorted[0]))||1;
+  const rank=sorted.map(t=>bar(t.nombre,(st.rank==="total"?t.venta:pm2(t))/mx,st.rank==="total"?money(t.venta):(t.m2?"$ "+D.format(pm2(t))+" M/m²":"Sin área"))).join("");
   // mapa de calor por depto/municipio
   const mun={};c.tiendas.forEach(t=>{(mun[t.dep]??={})[t.mun]=(mun[t.dep][t.mun]||0)+t.venta});
   const mm=Math.max(...Object.values(mun).flatMap(o=>Object.values(o)));
@@ -246,7 +247,7 @@ function render(){
   let g=`<div></div>${HORAS.map(h=>`<div>${h}</div>`).join("")}`;
   DIAS.forEach((n,d)=>{g+=`<div>${n}</div>`+HORAS.map(h=>{const k=cell(d,h)/cm,nv=nivel(k);return`<div title="${n} ${h}:00 · ${nv[2]} · ${franja(k)}" style="background:${nv[1]}"></div>`}).join("")});
   // cumplimiento
-  const cum=sorted.slice().sort((x,y)=>y.venta/y.meta-x.venta/x.meta).map(t=>{const r=t.venta/t.meta;return`<div class="row"><span class="n" title="${esc(t.nombre)}">${esc(t.nombre)}</span><div class="bar"><i class="${r<1?"a":""}" style="width:${Math.min(100,r*100/1.2)}%"></i></div><span class="v meter" style="color:${r>=1?"var(--ok)":"var(--bad)"}">${pct(r)}</span></div>`}).join("");
+  const cum=sorted.filter(t=>t.meta).sort((x,y)=>y.venta/y.meta-x.venta/x.meta).map(t=>{const r=t.venta/t.meta;return`<div class="row"><span class="n" title="${esc(t.nombre)}">${esc(t.nombre)}</span><div class="bar"><i class="${r<1?"a":""}" style="width:${Math.min(100,r*100/1.2)}%"></i></div><span class="v meter" style="color:${r>=1?"var(--ok)":"var(--bad)"}">${pct(r)}</span></div>`}).join("");
   // productos
   const cats=donut(CATS.map((x,i)=>({n:x[0],v:x[1],c:PAL[i]})),money(c.total),"por categoría");
   const marcas=MARCAS.map(x=>bar(x[0],x[1]/.19,pct(x[1]),x[2]?"a":"")).join("");
@@ -257,9 +258,17 @@ function render(){
   const mxMarca=pr?Math.max(...pr.marcas.map(x=>x.participacion),.0001):1;
   const marcasApi=pr?pr.marcas.map(x=>bar(x.nombre,x.participacion/mxMarca,pct(x.participacion),x.es_marca_propia?"a":"")).join(""):null;
   const propiaApi=pr?pr.participacion_marca_propia:null;
-  const ratio=(api&&api.cumplimiento.razon!=null)?api.cumplimiento.razon:c.total/c.tiendas.reduce((s,t)=>s+t.meta,0),gaugeSvg=gauge(ratio),trendSvg=trend(c.tiendas),scatSvg=scatter(c.tiendas);
+  const ratio=(api&&api.cumplimiento.razon!=null)?api.cumplimiento.razon:c.total/c.tiendas.reduce((s,t)=>s+t.meta,0),gaugeSvg=gauge(ratio),trendSvg=trend(c.tiendas),scatSvg=c.tiendas.some(t=>t.m2)?scatter(c.tiendas.filter(t=>t.m2)):"<p class='note'>Ninguna tienda tiene área de venta registrada.</p>";
   const fm=c.ms.reduce((a,m)=>a+m[2],0),cs=st.can==="all"?1:CANALES[st.can],allT=T.filter(t=>(st.zona==="all"||t.zona===st.zona)&&(st.fmt==="all"||t.fmt===st.fmt));
   const depV={},munV={};allT.forEach(t=>{const v=t.base*fm*cs;depV[t.dep]=(depV[t.dep]||0)+v;const k=t.dep+"|"+t.mun;munV[k]=(munV[k]||0)+v});
+  const tr=apis["territorio"];
+  if(tr){   // con la API: reemplaza lo simulado; sale de /kpis/territorio (en millones de COP)
+    Object.keys(depV).forEach(k=>delete depV[k]);
+    Object.keys(munV).forEach(k=>delete munV[k]);
+    const nombreDep=Object.fromEntries(tr.departamentos.map(d=>[d.cod_departamento,d.nombre]));
+    tr.departamentos.forEach(d=>{depV[d.nombre]=d.venta_neta/1e6});
+    tr.municipios.forEach(m=>{munV[(nombreDep[m.cod_departamento]||"")+"|"+m.nombre]=m.venta_neta/1e6});
+  }
   const dmx=Math.max(1,...Object.values(depV)),mmx=Math.max(1,...Object.values(munV));
   const mpaths=MAPA.map(p=>{const dn=ALIAS[p.n]||p.n,v=depV[dn],sel=st.dep===dn;const fill=v?`color-mix(in srgb,var(--heat1) ${Math.round(18+v/dmx*82)}%,var(--heat0))`:"#eef2f4";return`<path d="${p.d}" fill="${fill}" stroke="${sel?"#1d2a33":"#fff"}" stroke-width="${sel?2:.8}" ${v?`data-dep="${esc(dn)}" tabindex="0" role="button" style="cursor:pointer"`:""}><title>${esc(p.n)}${v?" \u00b7 "+money(v):" \u00b7 sin tiendas"}</title></path>`}).join("");
   let mi={};const mbub=Object.entries(munV).map(([k,v])=>{const [d,m]=k.split("|"),ll=MUNLL[m];if(!ll)return"";const x=260.8+(ll[1]+79.02)*50.64,y=103.2+(12.46-ll[0])*51,r=6+Math.sqrt(v/mmx)*16,i=mi[d]=(mi[d]??-1)+1;return`<g><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="#fdc70f" fill-opacity=".92" stroke="#1d2a33" stroke-width="1"><title>${esc(m)} \u00b7 ${money(v)}</title></circle><text x="${(x+r+3).toFixed(1)}" y="${(y+4+(i%2)*13).toFixed(1)}" font-size="12" font-weight="600" fill="#1d2a33" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(m)}</text></g>`}).join("");
@@ -330,12 +339,24 @@ async function pedirApi(){
   res.forEach((x,i)=>{apis[resto[i]]=x.status==="fulfilled"?x.value.datos:null});
   await pedirHoras();
 }
+// Códigos de formato del ejemplo de la API → nombre que usa el tablero. Los reales los confirma Didier.
+const FORMATO={HIPER:"Hipermercado",SUPER:"Supermercado",EXPR:"Express"};
 function aplicarApi(c){
   if(!api) return;
   c.total=api.kpis.venta_neta/1e6;   // money() trabaja en millones de COP
   c.facturas=api.kpis.num_facturas;
   c.ticket=api.kpis.ticket_promedio;
   c.upt=api.kpis.unidades_por_ticket;
+  const ta=apis["tiendas"];
+  if(ta){   // con la API: la lista de tiendas sale de /kpis/tiendas (cifras en millones de COP)
+    const fac=c.ms.reduce((s,m)=>s+m[2],0)||1;
+    c.tiendas=ta.tiendas.map(t=>{
+      const venta=t.venta_neta/1e6;
+      return {id:t.cod_tienda,nombre:t.nombre,mun:t.municipio,dep:t.departamento,zona:t.zona,
+        fmt:FORMATO[t.formato_tienda]||t.formato_tienda,m2:t.area_venta_m2,
+        venta,meta:t.meta==null?null:t.meta/1e6,cump:t.cumplimiento??1,base:venta/fac};
+    });
+  }
 }
 
 /* ---------- Carga, error y reintento ---------- */
