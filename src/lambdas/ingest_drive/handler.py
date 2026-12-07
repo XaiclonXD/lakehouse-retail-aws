@@ -19,17 +19,19 @@ One cursor for all folders. The Drive changes cursor is shared, so each run must
 that can change; asking only for lote_03 would advance the cursor past changes made in lote_01 or
 lote_02, and they would never be copied. That is why the default lists all three lotes.
 
-Layout. Each lote lands in its own partition: landing/lotes/lote=<lote>/<file>.
+Layout. Landing is immutable: every copy goes to the folder of its ingest date, so a file changed
+in Drive lands again next to (never over) the earlier copy, and bronze can reprocess any day.
+    landing/lotes/lote=<lote>/ingest_date=<D>/<file>
+    landing/catalogos/ingest_date=<D>/<file>
+<D> is event["ingest_date"] (Step Functions sends the execution's start date, the same one
+extract_neon and to_bronze get), else today UTC.
 
-MIGRATION from the old flat layout (landing/lotes/<file>, no partition). lote_01 was landed there
-before the partitions existed and is already in synced_lotes, so it is not copied again by itself:
-  1. Run the pipeline once with {"full_refresh": true}. It copies the requested lotes whole into
-     their partitions without touching the cursor.
-  2. Delete the old flat files: landing/lotes/*.csv and *.jsonl directly under landing/lotes/ (not
-     the lote=... folders). Until then, the landing crawler sees every row twice. Bronze is not
-     affected: it reads only landing/lotes/lote=*/. The bucket is versioned, so a deletion can be
-     undone from the S3 console (Show versions).
-{"full_refresh": true} is also how to re-copy lotes after any change to the landing layout.
+MIGRATION to the dated layout. Files landed before it (landing/lotes/<file>,
+landing/lotes/lote=<lote>/<file>, landing/catalogos/<file>) are not read by bronze. Run the
+pipeline once with {"full_refresh": true}: it copies the requested lotes and the catalog folder
+whole into today's folders, without touching the cursor. The old undated files can then be
+deleted or kept; bronze ignores them.
+{"full_refresh": true} is also how to re-copy everything after any change to the landing layout.
 
 Timing. Copies are streamed from Drive to S3, one file at a time. All three lotes are ~80 MB; a
 run that copied lote_01 plus the catalogs (~19 MB) took 2 s, so even a full refresh of every lote
@@ -37,7 +39,7 @@ finishes far inside the 300 s timeout.
 """
 import json
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import boto3
 from google.auth.transport.requests import AuthorizedSession
@@ -134,10 +136,17 @@ def sync(session, cursor, folders, full_folders):
     return copied, next_cursor
 
 
-def lote_prefixes(lote_ids, lotes):
-    """{Drive folder id: landing prefix}, one Hive-style partition per lote
-    (landing/lotes/lote=lote_02/), so later layers know which lote each file came from."""
-    return {lote_ids[lote]: f"landing/lotes/lote={lote}/" for lote in lotes}
+def lote_prefixes(lote_ids, lotes, day):
+    """{Drive folder id: landing prefix}, one Hive-style partition per lote and ingest date
+    (landing/lotes/lote=lote_02/ingest_date=2026-12-07/), so later layers know which lote and day
+    each file came from."""
+    return {lote_ids[lote]: f"landing/lotes/lote={lote}/ingest_date={day}/" for lote in lotes}
+
+
+def ingest_day(event, now):
+    """The ingest date as YYYY-MM-DD: the event's, else now's. It becomes part of an S3 key, so
+    anything that is not a date is refused."""
+    return date.fromisoformat(event.get("ingest_date") or now.date().isoformat()).isoformat()
 
 
 def requested_lotes(event, default):
@@ -215,14 +224,18 @@ def handler(event, context):
     # Only lotes that exist are copied AND recorded as synced: a skipped lote must not be marked synced
     lotes, skipped = resolve_lotes(requested, explicit, lote_ids)
 
-    folders = {os.environ["CATALOG_FOLDER_ID"]: "landing/catalogos/"}
-    folders.update(lote_prefixes(lote_ids, lotes))
-    full = full_copy_lotes(lotes, state.get("synced_lotes", []), is_full_refresh(event))
-    new_lotes = [lote_ids[lote] for lote in full]
+    now = datetime.now(timezone.utc)
+    day = ingest_day(event, now)
+    catalog_id = os.environ["CATALOG_FOLDER_ID"]
+    folders = {catalog_id: f"landing/catalogos/ingest_date={day}/"}
+    folders.update(lote_prefixes(lote_ids, lotes, day))
+    full_refresh = is_full_refresh(event)
+    full = [lote_ids[lote] for lote in full_copy_lotes(lotes, state.get("synced_lotes", []), full_refresh)]
+    if full_refresh:
+        full.append(catalog_id)
 
-    copied, cursor = sync(session, state.get("cursor_value"), folders, new_lotes)
-    save_state(table, state, cursor, lotes, event.get("run_id"),
-               datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    copied, cursor = sync(session, state.get("cursor_value"), folders, full)
+    save_state(table, state, cursor, lotes, event.get("run_id"), now.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
     print(json.dumps({"copied": copied, "skipped_lotes": skipped}))
     return {"copied": len(copied), "keys": copied, "skipped_lotes": skipped}

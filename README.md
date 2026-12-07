@@ -36,7 +36,7 @@ Todo con filtros de periodo, zona, departamento, formato de tienda y canal.
 ```
 Neon (OLTP, ~9 M filas) ──┐
                           ├─► landing ─► bronze ─► silver ─► gold ─► Neon (dw) ─► API Gateway + Lambda ─► Tablero
-Google Drive (lotes y     │   (S3)       (Parquet)  (Parquet)  (estrella)
+Google Drive (lotes y     │   (S3)       (Iceberg)  (Parquet)  (estrella)
 catálogos .xlsx/.csv/.json)┘
 
 Orquestación: Step Functions · Estado y auditoría: DynamoDB · Infraestructura: Terraform
@@ -44,12 +44,17 @@ Orquestación: Step Functions · Estado y auditoría: DynamoDB · Infraestructur
 
 | Capa | Responsabilidad | Formato |
 |---|---|---|
-| landing | Guarda el dato tal como llega, sin transformarlo | Parquet (Neon) y archivos originales (Drive) |
-| bronze | Convierte a Parquet y agrega columnas de control | Parquet |
+| landing | Guarda el dato tal como llega, inmutable y por fecha de ingesta: es desde donde se reprocesa | Parquet (Neon), archivos originales (Drive) y el CSV de cada `.xlsx` |
+| bronze | Carga incremental por día, agrega columnas de control | Iceberg (datos en Parquet), particionado por `_fecha_ingesta` |
 | silver | Tipa, estandariza, deduplica y cruza con DIVIPOLA | Parquet |
 | gold | Modelo estrella con llaves sustitutas | Parquet |
 
 Columnas de control de bronze: `_origen`, `_fuente`, `_lote`, `_fecha_ingesta` y `_hash_registro`.
+
+Landing no se sobrescribe ni se borra: cada copia va a la carpeta `ingest_date=<día>/` de su ingesta.
+`to_bronze` lee solo las carpetas del día de la ejecución y reemplaza esa partición en bronze, así
+que reintentar no duplica filas. Para reprocesar se corre con `--reprocesar_desde <fecha>`. Las
+tablas de bronze salen de las rutas: `neon_<tabla>`, `lotes_<archivo>` y `catalogos_<archivo>`.
 
 No hay VPC: la única puerta pública es API Gateway.
 
@@ -64,7 +69,7 @@ No hay VPC: la única puerta pública es API Gateway.
 | CI/CD: `terraform plan` en pull requests y `apply` al hacer push | Listo |
 | Ingesta a landing: `extract_neon`, `ingest_drive`, `xlsx_to_csv` | Listo |
 | Step Functions: ingesta en paralelo con auditoría en DynamoDB | Listo |
-| Job `to_bronze` | Creado en AWS; script PySpark en desarrollo |
+| Job `to_bronze`: carga incremental a Iceberg con reprocesamiento | Listo; falta desplegar y migrar landing (ver `docs/operacion_lotes.md`) |
 | Jobs `to_silver`, `to_gold`, `load_serving` | Declarados en Terraform; scripts pendientes |
 | API (API Gateway y Lambda) | Pendiente |
 | Tablero | Prototipo en `docs/mockups/` |
@@ -241,7 +246,7 @@ python -m pytest tests/unit
 
 - Alertas de AWS Budgets a 10 y 20 USD, filtradas por las etiquetas `Project` y `Environment`.
 - Jobs de Glue con 2 workers G.1X y un límite de 30 minutos.
-- Ciclos de vida en S3: landing pasa a Glacier a los 30 días, las demás capas a Standard-IA, y los resultados de Athena se borran a los 7 días.
+- Ciclos de vida en S3: landing pasa a Glacier Instant Retrieval a los 30 días (Glue lo sigue leyendo para reprocesar), las demás capas a Standard-IA, y los resultados de Athena se borran a los 7 días.
 - Costo estimado hasta el Avance 1: unos 0,07 USD en dos corridas de Glue, menos de 0,01 USD al mes de S3 (~140 MB) y unos 0,80 USD al mes de Secrets Manager (30 días gratis por secreto nuevo). Lambda, Step Functions, DynamoDB y Athena están dentro del nivel gratuito.
 - Todo se apaga con `terraform destroy`.
 

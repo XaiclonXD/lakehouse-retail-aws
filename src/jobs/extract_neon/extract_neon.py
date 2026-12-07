@@ -11,11 +11,15 @@ its TASK_RUN item RUN#<run_id> / TASK#GLUE#EXTRACT_NEON in --state_table, and a 
 extract already SUCCEEDED is skipped instead of extracted again. Without --run_id (a manual
 run) it just extracts.
 
-Job arguments: --neon_connection  --lakehouse_bucket  --schema  --state_table  [--run_id  --max_retries]
+<UTC date> is --ingest_date when given (Step Functions sends the execution's start date, the same
+one ingest_drive and to_bronze get, so a run that crosses midnight lands in one folder), else today.
+
+Job arguments: --neon_connection  --lakehouse_bucket  --schema  --state_table
+               [--run_id  --max_retries]  [--ingest_date]
 """
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 
 def jdbc_options(connection, secret):
@@ -145,7 +149,9 @@ def main():
     secret_id = connection["ConnectionProperties"]["SECRET_ID"]
     secret = json.loads(boto3.client("secretsmanager").get_secret_value(SecretId=secret_id)["SecretString"])
 
-    day = datetime.now(timezone.utc).date().isoformat()
+    # It becomes part of an S3 path, so anything that is not a date is refused
+    day = date.fromisoformat(getResolvedOptions(sys.argv, ["ingest_date"])["ingest_date"] if "--ingest_date" in sys.argv
+                             else datetime.now(timezone.utc).date().isoformat()).isoformat()
 
     def work():
         extract(glue_context.spark_session, jdbc_options(connection, secret), args["schema"],
