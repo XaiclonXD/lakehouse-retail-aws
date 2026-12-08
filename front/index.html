@@ -392,8 +392,10 @@ function load(){
   const pedido=forceErr?(forceErr=false,Promise.reject(new Error("simulado"))):pedirApi();
   pedido.then(()=>{
     const sinEnviar=st.zona!=="all"||st.fmt!=="all"||st.can!=="all";
+    const simuladas=["tiendas","territorio","canales-pagos","productos","horas-pico"].filter(r=>!apis[r]);
     $("#aviso").innerHTML=(ejemplo?"<b>Datos de ejemplo.</b> ":"")+
-      "Tarjetas y cumplimiento vienen de la API; el resto del tablero es simulado."+
+      "Las cifras vienen de la API"+
+      (simuladas.length?`; no respondieron ${simuladas.join(", ")} y esas secciones muestran datos simulados`:"")+"."+
       (sinEnviar?" Zona, formato y canal aún no se envían a la API.":"");
     render();
   }).catch(err=>{
