@@ -243,7 +243,7 @@ function render(){
   // día x hora
   const sel=st.tienda==="all"?c.tiendas:c.tiendas.filter(t=>t.id==st.tienda);
   const tot=(sel.length?sel:c.tiendas).reduce((s,t)=>s+t.venta,0);
-  const hp=st.tienda==="all"?apis["horas-pico"]:null;   // con una tienda elegida: simulado hasta conectar /kpis/tiendas
+  const hp=(st.tienda==="all"||apis["tiendas"])?apis["horas-pico"]:null;   // con tiendas simuladas y una elegida: grilla simulada
   const celdaApi=hp?Object.fromEntries(hp.celdas.map(x=>[x.dia_semana+"-"+x.hora,x.venta_neta/1e6])):null;
   const cell=(d,h)=>celdaApi?(celdaApi[(d+1)+"-"+h]||0):diaF[d]*perfil[st.fest](h);
   const cm=Math.max(...DIAS.flatMap((_,d)=>HORAS.map(h=>cell(d,h))));
@@ -314,7 +314,7 @@ function render(){
   app.querySelectorAll("[data-dep]").forEach(p=>{const f=()=>{st.dep=st.dep===p.dataset.dep?"all":p.dataset.dep;$("#f-dep").value=st.dep;pintarFiltros();recargar()};p.onclick=f;p.onkeydown=e=>{if(e.key==="Enter")f()}});
   app.querySelectorAll("[data-rank]").forEach(b=>b.onclick=()=>{st.rank=b.dataset.rank;render()});
   app.querySelectorAll("[data-fest]").forEach(b=>b.onclick=async()=>{st.fest=b.dataset.fest;await pedirHoras();render()});
-  const ft=$("#f-t");if(ft)ft.onchange=e=>{st.tienda=e.target.value;render()};
+  const ft=$("#f-t");if(ft)ft.onchange=async e=>{st.tienda=e.target.value;await pedirHoras();render()};
 }
 
 const API_URL="https://evnpghy3ak.execute-api.us-east-2.amazonaws.com";
@@ -337,6 +337,7 @@ async function pedirHoras(){
   const [desde,hasta]=periodo();
   const q=new URLSearchParams({desde,hasta,tipo_dia:st.fest==="f"?"festivo":"normal"});
   if(st.dep!=="all"&&DANE[st.dep]) q.set("departamento",DANE[st.dep]);
+  if(st.tienda!=="all"&&apis["tiendas"]) q.set("cod_tienda",st.tienda);   // solo si las tiendas vienen de la API (sus ids son códigos)
   try{ apis["horas-pico"]=(await pedir("horas-pico",q)).datos }catch(e){ apis["horas-pico"]=null }
 }
 async function pedirApi(){
