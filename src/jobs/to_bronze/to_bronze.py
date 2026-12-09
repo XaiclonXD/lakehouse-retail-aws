@@ -12,8 +12,8 @@ this layout (the old undated paths), .xlsx originals and _SUCCESS markers are ig
 
 Each folder or file is read on its own and the results are joined by column name, so two lotes
 with their columns in a different order do not mix by position. CSV and JSON columns stay text:
-silver types them. The separator and encoding of each CSV are sniffed from its first bytes (lote_03
-uses ';' and Windows-1252).
+silver types them. The separator and encoding of each CSV are sniffed from its bytes (lote_03
+uses ';' and Windows-1252, which Spark 4 reads as ISO-8859-1 plus a fix-up: see CP1252_FIXES).
 
 Each bronze table is partitioned by _fecha_ingesta and written with overwritePartitions: a run
 replaces only the days it read, so a retry or a reprocess never duplicates rows. A column that
@@ -111,17 +111,26 @@ def landing_keys(s3, bucket):
             yield obj["Key"]
 
 
-def csv_options(head):
-    """{sep, encoding} of a CSV from its first bytes.
+# Windows-1252 is ISO-8859-1 except for 0x80-0x9F, where it has € ‚ ƒ „ … † ‡ ˆ ‰ Š ‹ Œ Ž ' ' " " • – —
+# ˜ ™ š › œ ž Ÿ (0x81, 0x8D, 0x8F, 0x90, 0x9D are unassigned). Spark 4 (Glue 6.0) only takes the
+# standard charsets (utf-8, iso-8859-1, us-ascii, utf-16, utf-32) and fails on "windows-1252", so
+# those files are read as ISO-8859-1, which gives U+0080-U+009F for these bytes, and then mapped here.
+CP1252_FIXES = {chr(b): bytes([b]).decode("cp1252") for b in range(0x80, 0xA0)
+                if b not in (0x81, 0x8D, 0x8F, 0x90, 0x9D)}
+
+
+def csv_options(data):
+    """{sep, encoding} of a CSV from its bytes (the whole file, or its start).
 
     lote_03 is a "regional" export: ';' between fields and Windows-1252 text. Read as UTF-8 with
-    ',' it would land as one column with broken accents (Súper -> S�per)."""
+    ',' it would land as one column with broken accents (Súper -> S�per). Not UTF-8 gives
+    ISO-8859-1, not "windows-1252": read_unit maps the few characters where they differ."""
     try:
-        codecs.getincrementaldecoder("utf-8")().decode(head)  # not final: a character cut at the end is fine
+        codecs.getincrementaldecoder("utf-8")().decode(data)  # not final: a character cut at the end is fine
         encoding = "UTF-8"
     except UnicodeDecodeError:
-        encoding = "windows-1252"
-    header = head.split(b"\n", 1)[0]
+        encoding = "ISO-8859-1"
+    header = data.split(b"\n", 1)[0]
     return {"sep": ";" if header.count(b";") > header.count(b",") else ",", "encoding": encoding}
 
 
@@ -131,8 +140,10 @@ def read_unit(spark, root, unit):
 
     path = f"{root}/{unit['path']}"
     if unit["fmt"] == "csv":
-        head = spark.read.format("binaryFile").load(path).select("content").first()[0][:65536]
-        options = csv_options(bytes(head))
+        # the whole file, not its first bytes: an accent after the start would otherwise be read as UTF-8
+        # and land as S�per (binaryFile already brings the whole content; landing CSVs are a few MB)
+        content = spark.read.format("binaryFile").load(path).select("content").first()[0]
+        options = csv_options(bytes(content))
         # no inferSchema: every column stays text
         df = spark.read.option("header", True).options(**options).csv(path)
     elif unit["fmt"] == "json":
@@ -141,6 +152,9 @@ def read_unit(spark, root, unit):
         df = spark.read.parquet(path)
 
     df = df.toDF(*[clean_name(c) for c in df.columns])
+    if unit["fmt"] == "csv" and options["encoding"] == "ISO-8859-1":  # it was Windows-1252: see CP1252_FIXES
+        src, dst = "".join(CP1252_FIXES), "".join(CP1252_FIXES.values())
+        df = df.select(*[F.translate(c, src, dst).alias(c) for c in df.columns])
     return df.select(
         "*",
         F.lit(unit["origen"]).alias("_origen"),
@@ -149,6 +163,20 @@ def read_unit(spark, root, unit):
         F.lit(unit["day"]).cast("date").alias("_fecha_ingesta"),
         F.sha2(F.to_json(F.struct(*sorted(df.columns))), 256).alias("_hash_registro"),
     )
+
+
+def short_error(e, limit=250):
+    """"<Type>: <first useful line>" of an exception, for the run's final error message.
+
+    That message is what Glue, Step Functions and the dashboard show; the full traceback only goes
+    to the output log. A Py4JJavaError starts with "An error occurred while calling o123.save" and
+    keeps the Java message on the next line, so that first line is skipped."""
+    java = getattr(e, "java_exception", None)
+    text = java.toString() if java is not None else str(e)
+    lines = [line.strip(" :\t") for line in text.splitlines()]
+    lines = [line for line in lines if line and not line.startswith("An error occurred while calling")]
+    message = f"{type(e).__name__}: {lines[0] if lines else ''}"
+    return message if len(message) <= limit else message[:limit - 3] + "..."
 
 
 def write(spark, df, target):
@@ -187,12 +215,12 @@ def load(spark, keys, root, bronze_db, desde, hasta):
             df = reduce(lambda a, b: a.unionByName(b, allowMissingColumns=True), frames)
             write(spark, df, target)
             logger.info("loaded %d landing paths -> %s", len(units), target)
-        except Exception:  # keep going so one bad table doesn't block the rest
+        except Exception as e:  # keep going so one bad table doesn't block the rest
             logger.exception("FAILED %s", target)
-            failed.append(table)
+            failed.append(f"{table} ({short_error(e)})")
 
-    if failed:
-        raise RuntimeError(f"{len(failed)} of {len(tables)} tables failed: {', '.join(failed)}")
+    if failed:  # with each cause, so Step Functions shows why without opening the log
+        raise RuntimeError(f"{len(failed)} of {len(tables)} tables failed: {'; '.join(failed)}")
     return sorted(tables)
 
 

@@ -19,3 +19,8 @@ def test_jdbc_options_take_url_from_connection_and_login_from_secret():
 def test_quoting_escapes_embedded_quotes():
     assert mod.quote_ident('we"ird') == '"we""ird"'
     assert mod.quote_literal("o'neil") == "'o''neil'"
+
+
+def test_short_error_skips_py4j_first_line():
+    err = Exception("An error occurred while calling o9.load.\n: org.postgresql.util.PSQLException: timeout\n\tat x")
+    assert mod.short_error(err) == "Exception: org.postgresql.util.PSQLException: timeout"
