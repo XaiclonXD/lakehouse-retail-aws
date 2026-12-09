@@ -158,7 +158,7 @@ resource "aws_secretsmanager_secret_version" "neon_db" {
   secret_id = aws_secretsmanager_secret.neon_db.id
   # "{}" only lets PR plans (no secret) pass; CI apply always sends the real value
   secret_string_wo         = coalesce(var.neon_db_credentials, "{}")
-  secret_string_wo_version = 2 # bump to push a changed NEON_DB_CREDENTIALS
+  secret_string_wo_version = 3 # bump to push a changed NEON_DB_CREDENTIALS
 }
 
 # JDBC connection for the extract_neon job; Glue reads username/password from the secret
@@ -210,7 +210,7 @@ resource "aws_secretsmanager_secret_version" "neon_dw" {
   secret_id = aws_secretsmanager_secret.neon_dw.id
   # "{}" until NEON_DW_CREDENTIALS is set: the apply passes and load_serving fails saying so
   secret_string_wo         = coalesce(var.neon_dw_credentials, "{}")
-  secret_string_wo_version = 5 # bump to push a changed NEON_DW_CREDENTIALS
+  secret_string_wo_version = 6 # bump to push a changed NEON_DW_CREDENTIALS
 }
 
 # Read by load_serving through the API, like extract_neon's: no VPC, so no physical requirements
