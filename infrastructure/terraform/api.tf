@@ -5,7 +5,8 @@ module "api" {
   environment     = var.environment
   lambda_zip      = "${local.lambda_dist}/api_kpis.zip"
   allowed_origins = var.api_allowed_origins
-  # All the contract's endpoints (docs/openapi.yaml); the Lambda answers with example data until the dw exists
+  dw_secret_id    = aws_secretsmanager_secret.neon_dw_api.name
+  # All the contract's endpoints (docs/openapi.yaml), answered from the Neon dw
   routes = ["/health", "/kpis/ventas", "/kpis/tiendas", "/kpis/territorio", "/kpis/canales-pagos", "/kpis/horas-pico", "/kpis/productos"]
   tags   = local.tags
 }

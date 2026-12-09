@@ -8,6 +8,11 @@ variable "lambda_zip" {
   type        = string
 }
 
+variable "dw_secret_id" {
+  description = "Secrets Manager secret with the read-only credentials of the Neon dw (role api_lectura)"
+  type        = string
+}
+
 variable "allowed_origins" {
   description = "Origins allowed by CORS (the dashboard on Vercel, plus localhost for development)"
   type        = list(string)
