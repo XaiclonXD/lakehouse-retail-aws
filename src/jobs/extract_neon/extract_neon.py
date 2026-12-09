@@ -54,6 +54,20 @@ def list_tables(spark, opts, schema):
     return [r.table_name for r in spark.read.format("jdbc").options(**opts).option("query", query).load().collect()]
 
 
+def short_error(e, limit=250):
+    """"<Type>: <first useful line>" of an exception, for the run's final error message.
+
+    That message is what Glue, Step Functions and the dashboard show; the full traceback only goes
+    to the output log. A Py4JJavaError starts with "An error occurred while calling o123.save" and
+    keeps the Java message on the next line, so that first line is skipped."""
+    java = getattr(e, "java_exception", None)
+    text = java.toString() if java is not None else str(e)
+    lines = [line.strip(" :\t") for line in text.splitlines()]
+    lines = [line for line in lines if line and not line.startswith("An error occurred while calling")]
+    message = f"{type(e).__name__}: {lines[0] if lines else ''}"
+    return message if len(message) <= limit else message[:limit - 3] + "..."
+
+
 def extract(spark, opts, schema, landing_root, day):
     """Copies each table to <landing_root>/<table>/ingest_date=<day>/. Returns the tables copied."""
     tables = list_tables(spark, opts, schema)
@@ -68,12 +82,12 @@ def extract(spark, opts, schema, landing_root, day):
             df = spark.read.format("jdbc").options(**opts).option("dbtable", f"{quote_ident(schema)}.{quote_ident(table)}").load()
             df.write.mode("overwrite").parquet(path)
             logger.info("extracted %s.%s -> %s", schema, table, path)
-        except Exception:  # keep going so one bad table doesn't block the rest
+        except Exception as e:  # keep going so one bad table doesn't block the rest
             logger.exception("FAILED %s.%s", schema, table)
-            failed.append(table)
+            failed.append(f"{table} ({short_error(e)})")
 
-    if failed:
-        raise RuntimeError(f"{len(failed)} of {len(tables)} tables failed: {', '.join(failed)}")
+    if failed:  # with each cause, so Step Functions shows why without opening the log
+        raise RuntimeError(f"{len(failed)} of {len(tables)} tables failed: {'; '.join(failed)}")
     return tables
 
 
