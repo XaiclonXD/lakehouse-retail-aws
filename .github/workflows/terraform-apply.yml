@@ -5,6 +5,7 @@ name: terraform-apply
 on:
   push:
     branches: [dev, main]
+  workflow_dispatch: # manual run (Actions > terraform-apply > Run workflow, pick the branch dev or main)
 
 permissions:
   contents: read
