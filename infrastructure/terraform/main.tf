@@ -59,6 +59,18 @@ resource "aws_iam_policy" "glue_s3_access" {
   tags = local.tags
 }
 
+resource "aws_iam_policy" "glue_metrics" {
+  name   = "glue-metrics-${var.environment}"
+  policy = data.aws_iam_policy_document.glue_metrics.json
+
+  tags = local.tags
+}
+
+resource "aws_iam_role_policy_attachment" "glue_metrics" {
+  role       = aws_iam_role.glue_role.name
+  policy_arn = aws_iam_policy.glue_metrics.arn
+}
+
 resource "aws_iam_policy" "glue_secrets_access" {
   name   = "glue-secrets-access-${var.environment}"
   policy = data.aws_iam_policy_document.glue_secrets_access.json

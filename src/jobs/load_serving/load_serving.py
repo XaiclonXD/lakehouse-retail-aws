@@ -26,6 +26,7 @@ import json
 import logging
 import re
 import sys
+import time
 
 logger = logging.getLogger("load_serving")
 
@@ -244,7 +245,7 @@ def gold_frame(spark, gold_db, table):
 
 
 def load(spark, gold_db, url, user, password, reader_role=None, partitions=4):
-    """Rebuilds dw from gold. Returns {table: rows}."""
+    """Rebuilds dw from gold. Returns ({table: rows}, MB of the database with both copies)."""
     url = jdbc_url(url)
     db = Postgres(spark, url, user, password)
     try:
@@ -269,7 +270,8 @@ def load(spark, gold_db, url, user, password, reader_role=None, partitions=4):
                 f"JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = '{STAGING}' AND c.relkind = 'r' "
                 "ORDER BY pg_total_relation_size(c.oid) DESC"):
             logger.info("tamaño %s: %s", table, size)
-        logger.info("base de datos: %s", db.query("SELECT pg_size_pretty(pg_database_size(current_database()))")[0][0])
+        size_mb = int(db.query("SELECT pg_database_size(current_database())")[0][0]) / 2 ** 20
+        logger.info("base de datos: %.0f MB (dw y dw_carga)", size_mb)
 
         role = reader_role
         if role and not db.query(f"SELECT 1 FROM pg_roles WHERE rolname = '{ident(role)}'"):
@@ -278,7 +280,7 @@ def load(spark, gold_db, url, user, password, reader_role=None, partitions=4):
         db.execute(swap(role), transaction=True)
         db.execute([f"ANALYZE {SCHEMA}.{t}" for t in DW])
         logger.info("dw reemplazado: %d tablas", len(loaded))
-        return loaded
+        return loaded, size_mb
     except Exception:
         # the dw of the last good load is untouched; free the space of the half-made copy
         try:
@@ -288,6 +290,26 @@ def load(spark, gold_db, url, user, password, reader_role=None, partitions=4):
         raise
     finally:
         db.close()
+
+
+
+# ------------------------------------------------------------------------ CloudWatch metrics --
+
+def publish_metrics(metrics):
+    """Sends [(name, tabla or None, value, unit)] to CloudWatch, namespace Lakehouse, dimension Job =
+    the Glue job name (to_silver_dev...), for the pipeline dashboard (infrastructure/terraform/
+    dashboard.tf). A metric that does not get through must not fail the run: errors are only logged."""
+    job = sys.argv[sys.argv.index("--JOB_NAME") + 1] if "--JOB_NAME" in sys.argv else logger.name
+    data = [{"MetricName": name, "Value": float(value), "Unit": unit,
+             "Dimensions": [{"Name": "Job", "Value": job}] + ([{"Name": "Tabla", "Value": tabla}] if tabla else [])}
+            for name, tabla, value, unit in metrics]
+    try:
+        import boto3
+        client = boto3.client("cloudwatch")
+        for i in range(0, len(data), 500):
+            client.put_metric_data(Namespace="Lakehouse", MetricData=data[i:i + 500])
+    except Exception:
+        logger.warning("could not publish %d metrics to CloudWatch", len(data), exc_info=True)
 
 
 def main():
@@ -309,9 +331,15 @@ def main():
         raise RuntimeError(f"secret {secret_id} has no username/password: is the NEON_DW_CREDENTIALS secret set?")
 
     spark = GlueContext(SparkContext.getOrCreate()).spark_session
-    load(spark, args["gold_database"], connection["ConnectionProperties"]["JDBC_CONNECTION_URL"],
-         secret["username"], secret["password"], reader)
+    loaded, size_mb = load(spark, args["gold_database"], connection["ConnectionProperties"]["JDBC_CONNECTION_URL"],
+                           secret["username"], secret["password"], reader)
+    publish_metrics([("FilasDw", table, rows, "Count") for table, rows in loaded.items()]
+                    + [("TamanoBaseMB", None, size_mb, "Megabytes")])
 
 
 if __name__ == "__main__":
-    main()
+    _started = time.monotonic()
+    try:
+        main()
+    finally:  # also for a failed run: the dashboard shows how long it ran before failing
+        publish_metrics([("DuracionSegundos", None, time.monotonic() - _started, "Seconds")])
