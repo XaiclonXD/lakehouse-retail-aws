@@ -119,7 +119,7 @@ const diaF=[.9,.88,.92,.97,1.15,1.35,1.05];
 /* ---------- Estado y utilidades ---------- */
 const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const N=new Intl.NumberFormat("es-CO",{maximumFractionDigits:0}), D=new Intl.NumberFormat("es-CO",{maximumFractionDigits:1});
-const money=m=>m>=1000?"$ "+D.format(m/1000)+" mil M":"$ "+N.format(m)+" M";
+const money=m=>m>=1000?"$ "+D.format(m/1000)+" mil M":m>=10?"$ "+N.format(m)+" M":"$ "+D.format(m)+" M";
 const pct=x=>D.format(x*100)+" %";
 const st={mes:"all",zona:"all",dep:"all",fmt:"all",can:"all",rank:"total",tienda:"all",fest:"n"};
 const opts=(el,list,label)=>{el.innerHTML=`<option value="all">${label}</option>`+list.map(x=>`<option value="${esc(x[0]??x)}">${esc(x[1]??x)}</option>`).join("")};
@@ -185,27 +185,52 @@ function scatter(ts){
   let g="";for(let i=0;i<=4;i++){const y=Y(my*i/4),x=X(mx*i/4);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L-6}" y="${y+4}" text-anchor="end" font-size="10" fill="var(--mut)">${N.format(my*i/4)}</text><text x="${x}" y="${H-B+14}" text-anchor="middle" font-size="10" fill="var(--mut)">${N.format(mx*i/4)}</text>`}
   const d=ts.map(t=>`<circle cx="${X(t.m2)}" cy="${Y(t.venta)}" r="8" fill="${fc[t.fmt]}" fill-opacity=".85" stroke="#fff" stroke-width="1.5"><title>${esc(t.nombre)} · ${N.format(t.m2)} m² · ${money(t.venta)}</title></circle>`).join("");
   return `<svg class="svgc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Dispersión de área de venta frente a venta neta">${g}${d}<text x="${(L+W-R)/2}" y="${H-4}" text-anchor="middle" font-size="11" fill="var(--mut)">Área de venta (m²)</text><text transform="translate(11 ${(T+H-B)/2}) rotate(-90)" text-anchor="middle" font-size="11" fill="var(--mut)">Venta (millones $)</text></svg><div class="leg">${Object.entries(fc).map(([n,c])=>`<span style="--c:${c}">${n}</span>`).join("")}</div>`}
+const MES_ES=["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 function trend(ts){
-  const cs=st.can==="all"?1:CANALES[st.can],real=MESES.map(m=>ts.reduce((s,t)=>s+t.base*m[2]*cs,0)),meta=MESES.map(m=>ts.reduce((s,t)=>s+t.base*m[2]*cs/t.cump,0));
-  const W=440,H=220,L=48,B=28,T=10,R=14,mx=Math.max(...real,...meta)*1.15,X=i=>L+i*(W-L-R)/4,Y=v=>H-B-v/mx*(H-B-T),pts=a=>a.map((v,i)=>X(i).toFixed(1)+","+Y(v).toFixed(1)).join(" ");
+  let meses,real,meta;
+  if(api&&api.evolucion_mensual&&api.evolucion_mensual.length){   // de /kpis/ventas (en millones de COP)
+    const ev=api.evolucion_mensual;
+    meses=ev.map(e=>{const [y,m]=e.mes.split("-");return MES_ES[+m-1]+" "+y});
+    real=ev.map(e=>e.venta_real/1e6);
+    meta=ev.every(e=>e.meta!=null)?ev.map(e=>e.meta/1e6):null;   // con filtro de canal no hay meta
+  }else{
+    const cs=st.can==="all"?1:CANALES[st.can];
+    meses=MESES.map(m=>m[1]);
+    real=MESES.map(m=>ts.reduce((s,t)=>s+t.base*m[2]*cs,0));
+    meta=MESES.map(m=>ts.reduce((s,t)=>s+t.base*m[2]*cs/t.cump,0));
+  }
+  const n=real.length,W=440,H=220,L=48,B=28,T=10,R=14,mx=(Math.max(...real,...(meta||[]))*1.15)||1,X=i=>n>1?L+i*(W-L-R)/(n-1):(L+W-R)/2,Y=v=>H-B-v/mx*(H-B-T),pts=a=>a.map((v,i)=>X(i).toFixed(1)+","+Y(v).toFixed(1)).join(" ");
   let g="";for(let i=0;i<=3;i++){const y=Y(mx*i/3);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${L-6}" y="${y+4}" text-anchor="end" font-size="10" fill="var(--mut)">${N.format(mx*i/3)}</text>`}
-  const lab=MESES.map((m,i)=>`<text x="${X(i)}" y="${H-8}" text-anchor="middle" font-size="10" fill="var(--mut)">${m[1].slice(0,3)}</text>`).join("");
-  return `<svg class="svgc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Venta real y meta por mes">${g}${lab}<polygon points="${X(0)},${H-B} ${pts(real)} ${X(4)},${H-B}" fill="#a9e2f6" fill-opacity=".55"/><polyline points="${pts(meta)}" fill="none" stroke="#fdc70f" stroke-width="2.5" stroke-dasharray="6 4"/><polyline points="${pts(real)}" fill="none" stroke="#1f6fb8" stroke-width="2.5"/>${real.map((v,i)=>`<circle cx="${X(i)}" cy="${Y(v)}" r="4" fill="#1f6fb8"><title>${MESES[i][1]} · ${money(v)}</title></circle>`).join("")}</svg>`}
+  const lab=meses.map((m,i)=>`<text x="${X(i)}" y="${H-8}" text-anchor="middle" font-size="10" fill="var(--mut)">${m.slice(0,3)}</text>`).join("");
+  return `<svg class="svgc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Venta real y meta por mes">${g}${lab}<polygon points="${X(0)},${H-B} ${pts(real)} ${X(n-1)},${H-B}" fill="#a9e2f6" fill-opacity=".55"/>${meta?`<polyline points="${pts(meta)}" fill="none" stroke="#fdc70f" stroke-width="2.5" stroke-dasharray="6 4"/>`:""}<polyline points="${pts(real)}" fill="none" stroke="#1f6fb8" stroke-width="2.5"/>${real.map((v,i)=>`<circle cx="${X(i)}" cy="${Y(v)}" r="4" fill="#1f6fb8"><title>${meses[i]} · ${money(v)}</title></circle>`).join("")}</svg>`}
 function horario(t){
   const exp=t.fmt==="Express";
   return {sem:exp?[6,22]:[8,21],dom:exp?[6,22]:[9,19]};
 }
 function ahora(){
-  const p=new Intl.DateTimeFormat("en-US",{timeZone:"America/Bogota",weekday:"short",hour:"numeric",hour12:false}).formatToParts(new Date());
-  const d=p.find(x=>x.type==="weekday").value, h=+p.find(x=>x.type==="hour").value%24;
-  return{dom:d==="Sun",h,dia:d};
+  const p=new Intl.DateTimeFormat("en-US",{timeZone:"America/Bogota",weekday:"short",hour:"numeric",minute:"numeric",hour12:false}).formatToParts(new Date());
+  const d=p.find(x=>x.type==="weekday").value, h=+p.find(x=>x.type==="hour").value%24, min=+p.find(x=>x.type==="minute").value;
+  return{dom:d==="Sun",h,min,dia:d};
+}
+const DIA_NUM={Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6,Sun:7};   // dia_semana del contrato: 1 = lunes
+function estadoHoy(t,a){
+  const hoy=t.horario&&t.horario.find(x=>x.dia_semana===DIA_NUM[a.dia]);
+  if(!hoy){   // tienda simulada, sin horario de la API
+    const h=horario(t),r=a.dom?h.dom:h.sem;
+    return {on:a.h>=r[0]&&a.h<r[1],txt:`${r[0]}:00 – ${r[1]}:00`};
+  }
+  if(hoy.es_24h) return {on:true,txt:"24 horas"};
+  if(!hoy.hora_apertura||!hoy.hora_cierre) return {on:false,txt:"sin horario registrado"};
+  const min=s=>{const [hh,mm]=s.split(":").map(Number);return hh*60+mm},ap=min(hoy.hora_apertura),ci=min(hoy.hora_cierre),ya=a.h*60+a.min;
+  return {on:ci>ap?(ya>=ap&&ya<ci):(ya>=ap||ya<ci),txt:`${hoy.hora_apertura} – ${hoy.hora_cierre}`};   // si cierra pasada la medianoche, ci<ap
 }
 function render(){
   const c=calc(), app=$("#app"); aplicarApi(c);
   if(!c.tiendas.length){app.innerHTML=`<section class="s12" style="grid-column:span 12"><h2>Sin resultados</h2><p class="sub">Ninguna tienda cumple esos filtros. Cambia el departamento o el formato para ver datos.</p></section>`;return}
-  const sorted=[...c.tiendas].sort((a,b)=>st.rank==="total"?b.venta-a.venta:b.venta/b.m2-a.venta/a.m2);
-  const mx=st.rank==="total"?sorted[0].venta:sorted[0].venta/sorted[0].m2;
-  const rank=sorted.map(t=>bar(t.nombre,(st.rank==="total"?t.venta:t.venta/t.m2)/mx,st.rank==="total"?money(t.venta):"$ "+D.format(t.venta/t.m2)+" M/m²")).join("");
+  const pm2=t=>t.m2?t.venta/t.m2:0;   // tiendas sin área de venta quedan en 0 por m²
+  const sorted=[...c.tiendas].sort((a,b)=>st.rank==="total"?b.venta-a.venta:pm2(b)-pm2(a));
+  const mx=(st.rank==="total"?sorted[0].venta:pm2(sorted[0]))||1;
+  const rank=sorted.map(t=>bar(t.nombre,(st.rank==="total"?t.venta:pm2(t))/mx,st.rank==="total"?money(t.venta):(t.m2?"$ "+D.format(pm2(t))+" M/m²":"Sin área"))).join("");
   // mapa de calor por depto/municipio
   const mun={};c.tiendas.forEach(t=>{(mun[t.dep]??={})[t.mun]=(mun[t.dep][t.mun]||0)+t.venta});
   const mm=Math.max(...Object.values(mun).flatMap(o=>Object.values(o)));
@@ -213,21 +238,30 @@ function render(){
   const heat=Object.entries(mun).map(([d,ms])=>`<div class="dep"><h3>${esc(d)}</h3><div class="tiles">${Object.entries(ms).map(([m,v])=>{const k=v/mm;return`<div class="tile" style="background:${mix(0,0,.12+k*.88)};color:${k>.5?"#fff":"inherit"}"><b>${esc(m)}</b>${money(v)}</div>`}).join("")}</div></div>`).join("");
   // abiertas
   const a=ahora();
-  const ab=c.tiendas.map(t=>{const h=horario(t),r=a.dom?h.dom:h.sem,on=a.h>=r[0]&&a.h<r[1];return`<div class="open"><span>${esc(t.nombre)}<br><span class="note">Hoy ${r[0]}:00 – ${r[1]}:00</span></span><span class="pill ${on?"on":"off"}">${on?"Abierta":"Cerrada"}</span></div>`}).join("");
+  const ab=c.tiendas.map(t=>{const e=estadoHoy(t,a);return`<div class="open"><span>${esc(t.nombre)}<br><span class="note">Hoy ${e.txt}</span></span><span class="pill ${e.on?"on":"off"}">${e.on?"Abierta":"Cerrada"}</span></div>`}).join("");
   // canal y pago
   const cans=Object.entries(CANALES),idx=st.can==="all"?null:cans.findIndex(x=>x[0]===st.can);
   const pagos=Object.entries(PAGOS).map(([n,[col,sh]])=>[n,col,idx===null?cans.reduce((s,[,w],i)=>s+w*sh[i],0):sh[idx]]);
   const ps=pagos.reduce((s,p)=>s+p[2],0);
   const CC=["#1f6fb8","#fdc70f","#f4604f"],canalDn=donut(cans.filter(([n])=>st.can==="all"||n===st.can).map(([n,w])=>({n,v:w,c:CC[cans.findIndex(x=>x[0]===n)]})),money(c.total),"venta neta");
   const pagoDn=donut(pagos.filter(p=>p[2]>0).map(p=>({n:p[0],v:p[2],c:p[1]})),pct((pagos[0][2]+pagos[1][2])/ps),"con tarjeta");
+  const cp=apis["canales-pagos"];
+  const COL=["#1f6fb8","#fdc70f","#f4604f","#6bb58e","#4fb4d8","#a9e2f6"];
+  const canalApi=cp?donut(cp.canales.map((x,i)=>({n:x.nombre,v:x.venta_neta,c:COL[i%COL.length]})),
+    money(cp.canales.reduce((s,x)=>s+x.venta_neta,0)/1e6),"venta neta"):null;
+  const topPago=cp&&cp.medios_pago.length?cp.medios_pago.reduce((a,b)=>b.participacion>a.participacion?b:a):null;
+  const pagoApi=cp?donut(cp.medios_pago.map((x,i)=>({n:x.nombre,v:x.venta_neta,c:COL[i%COL.length]})),
+    topPago?pct(topPago.participacion):"0 %","medio principal"):null;
   // día x hora
   const sel=st.tienda==="all"?c.tiendas:c.tiendas.filter(t=>t.id==st.tienda);
   const tot=(sel.length?sel:c.tiendas).reduce((s,t)=>s+t.venta,0);
-  const cell=(d,h)=>diaF[d]*perfil[st.fest](h);
+  const hp=(st.tienda==="all"||apis["tiendas"])?apis["horas-pico"]:null;   // con tiendas simuladas y una elegida: grilla simulada
+  const celdaApi=hp?Object.fromEntries(hp.celdas.map(x=>[x.dia_semana+"-"+x.hora,x.venta_neta/1e6])):null;
+  const cell=(d,h)=>celdaApi?(celdaApi[(d+1)+"-"+h]||0):diaF[d]*perfil[st.fest](h);
   const cm=Math.max(...DIAS.flatMap((_,d)=>HORAS.map(h=>cell(d,h))));
   const NIV=[[.35,"#b6d93b","Baja"],[.6,"#fdc70f","Media"],[.8,"#f39a2b","Alta"],[1.01,"#f4604f","Muy alta"]];
   const nivel=k=>NIV.find(n=>k<n[0]);
-  const franja=k=>money(tot/80*k);
+  const franja=k=>money(celdaApi?cm*k:tot/80*k);
   const rangos=[
     `menos de ${franja(NIV[0][0])}`,
     `${franja(NIV[0][0])} – ${franja(NIV[1][0])}`,
@@ -235,16 +269,30 @@ function render(){
     `más de ${franja(NIV[2][0])}`
   ];
   let g=`<div></div>${HORAS.map(h=>`<div>${h}</div>`).join("")}`;
-  DIAS.forEach((n,d)=>{g+=`<div>${n}</div>`+HORAS.map(h=>{const k=cell(d,h)/cm,nv=nivel(k);return`<div title="${n} ${h}:00 · ${nv[2]} · ${money(tot/80*k)}" style="background:${nv[1]}"></div>`}).join("")});
+  DIAS.forEach((n,d)=>{g+=`<div>${n}</div>`+HORAS.map(h=>{const k=cell(d,h)/cm,nv=nivel(k);return`<div title="${n} ${h}:00 · ${nv[2]} · ${franja(k)}" style="background:${nv[1]}"></div>`}).join("")});
   // cumplimiento
-  const cum=sorted.slice().sort((x,y)=>y.venta/y.meta-x.venta/x.meta).map(t=>{const r=t.venta/t.meta;return`<div class="row"><span class="n" title="${esc(t.nombre)}">${esc(t.nombre)}</span><div class="bar"><i class="${r<1?"a":""}" style="width:${Math.min(100,r*100/1.2)}%"></i></div><span class="v meter" style="color:${r>=1?"var(--ok)":"var(--bad)"}">${pct(r)}</span></div>`}).join("");
+  const cum=sorted.filter(t=>t.meta).sort((x,y)=>y.venta/y.meta-x.venta/x.meta).map(t=>{const r=t.venta/t.meta;return`<div class="row"><span class="n" title="${esc(t.nombre)}">${esc(t.nombre)}</span><div class="bar"><i class="${r<1?"a":""}" style="width:${Math.min(100,r*100/1.2)}%"></i></div><span class="v meter" style="color:${r>=1?"var(--ok)":"var(--bad)"}">${pct(r)}</span></div>`}).join("");
   // productos
   const cats=donut(CATS.map((x,i)=>({n:x[0],v:x[1],c:PAL[i]})),money(c.total),"por categoría");
   const marcas=MARCAS.map(x=>bar(x[0],x[1]/.19,pct(x[1]),x[2]?"a":"")).join("");
   const propia=MARCAS.filter(x=>x[2]).reduce((s,x)=>s+x[1],0)+.11;
-  const ratio=(api&&api.cumplimiento.razon!=null)?api.cumplimiento.razon:c.total/c.tiendas.reduce((s,t)=>s+t.meta,0),gaugeSvg=gauge(ratio),trendSvg=trend(c.tiendas),scatSvg=scatter(c.tiendas);
+  const pr=apis["productos"];
+  const catsApi=pr?donut(pr.categorias.map((x,i)=>({n:x.nombre,v:x.venta_neta,c:PAL[i%PAL.length]})),
+    money(pr.categorias.reduce((s,x)=>s+x.venta_neta,0)/1e6),"por categoría"):null;
+  const mxMarca=pr?Math.max(...pr.marcas.map(x=>x.participacion),.0001):1;
+  const marcasApi=pr?pr.marcas.map(x=>bar(x.nombre,x.participacion/mxMarca,pct(x.participacion),x.es_marca_propia?"a":"")).join(""):null;
+  const propiaApi=pr?pr.participacion_marca_propia:null;
+  const ratio=(api&&api.cumplimiento.razon!=null)?api.cumplimiento.razon:c.total/c.tiendas.reduce((s,t)=>s+t.meta,0),gaugeSvg=gauge(ratio),trendSvg=trend(c.tiendas),scatSvg=c.tiendas.some(t=>t.m2)?scatter(c.tiendas.filter(t=>t.m2)):"<p class='note'>Ninguna tienda tiene área de venta registrada.</p>";
   const fm=c.ms.reduce((a,m)=>a+m[2],0),cs=st.can==="all"?1:CANALES[st.can],allT=T.filter(t=>(st.zona==="all"||t.zona===st.zona)&&(st.fmt==="all"||t.fmt===st.fmt));
   const depV={},munV={};allT.forEach(t=>{const v=t.base*fm*cs;depV[t.dep]=(depV[t.dep]||0)+v;const k=t.dep+"|"+t.mun;munV[k]=(munV[k]||0)+v});
+  const tr=apis["territorio"];
+  if(tr){   // con la API: reemplaza lo simulado; sale de /kpis/territorio (en millones de COP)
+    Object.keys(depV).forEach(k=>delete depV[k]);
+    Object.keys(munV).forEach(k=>delete munV[k]);
+    const nombreDep=Object.fromEntries(tr.departamentos.map(d=>[d.cod_departamento,d.nombre]));
+    tr.departamentos.forEach(d=>{depV[d.nombre]=d.venta_neta/1e6});
+    tr.municipios.forEach(m=>{munV[(nombreDep[m.cod_departamento]||"")+"|"+m.nombre]=m.venta_neta/1e6});
+  }
   const dmx=Math.max(1,...Object.values(depV)),mmx=Math.max(1,...Object.values(munV));
   const mpaths=MAPA.map(p=>{const dn=ALIAS[p.n]||p.n,v=depV[dn],sel=st.dep===dn;const fill=v?`color-mix(in srgb,var(--heat1) ${Math.round(18+v/dmx*82)}%,var(--heat0))`:"#eef2f4";return`<path d="${p.d}" fill="${fill}" stroke="${sel?"#1d2a33":"#fff"}" stroke-width="${sel?2:.8}" ${v?`data-dep="${esc(dn)}" tabindex="0" role="button" style="cursor:pointer"`:""}><title>${esc(p.n)}${v?" \u00b7 "+money(v):" \u00b7 sin tiendas"}</title></path>`}).join("");
   let mi={};const mbub=Object.entries(munV).map(([k,v])=>{const [d,m]=k.split("|"),ll=MUNLL[m];if(!ll)return"";const x=260.8+(ll[1]+79.02)*50.64,y=103.2+(12.46-ll[0])*51,r=6+Math.sqrt(v/mmx)*16,i=mi[d]=(mi[d]??-1)+1;return`<g><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(1)}" fill="#fdc70f" fill-opacity=".92" stroke="#1d2a33" stroke-width="1"><title>${esc(m)} \u00b7 ${money(v)}</title></circle><text x="${(x+r+3).toFixed(1)}" y="${(y+4+(i%2)*13).toFixed(1)}" font-size="12" font-weight="600" fill="#1d2a33" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(m)}</text></g>`}).join("");
@@ -265,8 +313,8 @@ function render(){
   <section class="s6"><h2>Tamaño frente a venta</h2><p class="sub">Cada punto es una tienda; arriba y a la derecha, más grande y más rentable</p>${scatSvg}</section>
   <section class="s6"><h2>Mapa de calor por territorio</h2><p class="sub">Haz clic en un departamento para filtrar; clic de nuevo para quitar el filtro</p>${mapSvg}</section>
   <section class="s6"><h2>Tiendas abiertas ahora</h2><p class="sub">Según el horario vigente de hoy (hora de Colombia)</p>${ab}</section>
-  <section class="s4"><h2>Canal de venta</h2><p class="sub">Participación en la venta neta</p>${canalDn}</section>
-  <section class="s4"><h2>Medio de pago</h2><p class="sub">Mezcla en el periodo</p>${pagoDn}</section>
+  <section class="s4"><h2>Canal de venta</h2><p class="sub">Participación en la venta neta</p>${canalApi||canalDn}</section>
+  <section class="s4"><h2>Medio de pago</h2><p class="sub">Mezcla en el periodo</p>${pagoApi||pagoDn}</section>
   <section class="s4"><h2>Cumplimiento de la meta</h2><p class="sub">Venta real frente a la meta mensual acumulada</p>${cum}</section>
   <section class="s8"><h2>Horas pico por día</h2><p class="sub">Intensidad de ventas por día y hora</p>
     <div class="seg" role="group" aria-label="Tipo de día"><button aria-pressed="${st.fest==="n"}" data-fest="n">Días normales</button><button aria-pressed="${st.fest==="f"}" data-fest="f">Festivos</button></div>
@@ -274,17 +322,17 @@ function render(){
     <div class="hm"><div class="grid">${g}</div></div>
     <div class="leg" style="margin-top:12px" aria-label="Escala de intensidad">${NIV.map((n,i)=>`<span style="--c:${n[1]}"><b>${n[2]}</b>: ${rangos[i]}</span>`).join("")}</div>
     <p class="note" style="margin:6px 0 0">Venta estimada por franja de una hora.</p></section>
-  <section class="s4"><h2>Productos</h2><p class="sub">Peso de la marca propia: <b>${pct(propia)}</b> de la venta</p><h2 style="font-size:13px">Categorías</h2>${cats}<h2 style="font-size:13px;margin-top:14px">Marcas</h2>${marcas}</section>`;
+  <section class="s4"><h2>Productos</h2><p class="sub">Peso de la marca propia: <b>${pct(propiaApi??propia)}</b> de la venta</p><h2 style="font-size:13px">Categorías</h2>${catsApi||cats}<h2 style="font-size:13px;margin-top:14px">Marcas</h2>${marcasApi||marcas}</section>`;
   app.querySelectorAll("[data-dep]").forEach(p=>{const f=()=>{st.dep=st.dep===p.dataset.dep?"all":p.dataset.dep;$("#f-dep").value=st.dep;pintarFiltros();recargar()};p.onclick=f;p.onkeydown=e=>{if(e.key==="Enter")f()}});
   app.querySelectorAll("[data-rank]").forEach(b=>b.onclick=()=>{st.rank=b.dataset.rank;render()});
-  app.querySelectorAll("[data-fest]").forEach(b=>b.onclick=()=>{st.fest=b.dataset.fest;render()});
-  const ft=$("#f-t");if(ft)ft.onchange=e=>{st.tienda=e.target.value;render()};
+  app.querySelectorAll("[data-fest]").forEach(b=>b.onclick=async()=>{st.fest=b.dataset.fest;await pedirHoras();render()});
+  const ft=$("#f-t");if(ft)ft.onchange=async e=>{st.tienda=e.target.value;await pedirHoras();render()};
 }
 
 const API_URL="https://evnpghy3ak.execute-api.us-east-2.amazonaws.com";
 // Códigos DANE (2 dígitos, como texto) de los departamentos del prototipo
 const DANE={"Antioquia":"05","Atlántico":"08","Bogotá D.C.":"11","Bolívar":"13","Norte de Santander":"54","Santander":"68","Valle del Cauca":"76"};
-let api=null, ejemplo=false;
+let api=null, ejemplo=false, apis={};
 
 function periodo(){
   if(st.mes==="all") return ["2026-07-01","2026-11-30"];
@@ -292,21 +340,48 @@ function periodo(){
   const ult=new Date(y,m,0).getDate();
   return [`${st.mes}-01`,`${st.mes}-${String(ult).padStart(2,"0")}`];
 }
+async function pedir(ruta,q){
+  const r=await fetch(`${API_URL}/kpis/${ruta}?${q}`);
+  if(!r.ok){const e=new Error("HTTP "+r.status);e.status=r.status;throw e}
+  return {datos:await r.json(), ejemplo:r.headers.get("x-datos-de-ejemplo")==="true"};
+}
+async function pedirHoras(){
+  const [desde,hasta]=periodo();
+  const q=new URLSearchParams({desde,hasta,tipo_dia:st.fest==="f"?"festivo":"normal"});
+  if(st.dep!=="all"&&DANE[st.dep]) q.set("departamento",DANE[st.dep]);
+  if(st.tienda!=="all"&&apis["tiendas"]) q.set("cod_tienda",st.tienda);   // solo si las tiendas vienen de la API (sus ids son códigos)
+  try{ apis["horas-pico"]=(await pedir("horas-pico",q)).datos }catch(e){ apis["horas-pico"]=null }
+}
 async function pedirApi(){
   const [desde,hasta]=periodo();
   const q=new URLSearchParams({desde,hasta});
   if(st.dep!=="all"&&DANE[st.dep]) q.set("departamento",DANE[st.dep]);
-  const r=await fetch(`${API_URL}/kpis/ventas?${q}`);
-  if(!r.ok){const e=new Error("HTTP "+r.status);e.status=r.status;throw e}
-  ejemplo=r.headers.get("x-datos-de-ejemplo")==="true";
-  api=await r.json();
+  const v=await pedir("ventas",q);          // obligatorio: si falla, el tablero muestra el error
+  api=v.datos; ejemplo=v.ejemplo;
+  apis={ventas:api};
+  const resto=["tiendas","territorio","canales-pagos","productos"];
+  const res=await Promise.allSettled(resto.map(r=>pedir(r,q)));   // opcionales: si fallan, queda lo simulado
+  res.forEach((x,i)=>{apis[resto[i]]=x.status==="fulfilled"?x.value.datos:null});
+  await pedirHoras();
 }
+// Códigos de formato del ejemplo de la API → nombre que usa el tablero. Los reales los confirma Didier.
+const FORMATO={HIPER:"Hipermercado",SUPER:"Supermercado",EXPR:"Express"};
 function aplicarApi(c){
   if(!api) return;
   c.total=api.kpis.venta_neta/1e6;   // money() trabaja en millones de COP
   c.facturas=api.kpis.num_facturas;
   c.ticket=api.kpis.ticket_promedio;
   c.upt=api.kpis.unidades_por_ticket;
+  const ta=apis["tiendas"];
+  if(ta){   // con la API: la lista de tiendas sale de /kpis/tiendas (cifras en millones de COP)
+    const fac=c.ms.reduce((s,m)=>s+m[2],0)||1;
+    c.tiendas=ta.tiendas.map(t=>{
+      const venta=t.venta_neta/1e6;
+      return {id:t.cod_tienda,nombre:t.nombre,mun:t.municipio,dep:t.departamento,zona:t.zona,
+        fmt:FORMATO[t.formato_tienda]||t.formato_tienda,m2:t.area_venta_m2,
+        venta,meta:t.meta==null?null:t.meta/1e6,cump:t.cumplimiento??1,base:venta/fac,horario:t.horario};
+    });
+  }
 }
 
 /* ---------- Carga, error y reintento ---------- */
@@ -317,8 +392,10 @@ function load(){
   const pedido=forceErr?(forceErr=false,Promise.reject(new Error("simulado"))):pedirApi();
   pedido.then(()=>{
     const sinEnviar=st.zona!=="all"||st.fmt!=="all"||st.can!=="all";
+    const simuladas=["tiendas","territorio","canales-pagos","productos","horas-pico"].filter(r=>!apis[r]);
     $("#aviso").innerHTML=(ejemplo?"<b>Datos de ejemplo.</b> ":"")+
-      "Tarjetas y cumplimiento vienen de la API; el resto del tablero es simulado."+
+      "Las cifras vienen de la API"+
+      (simuladas.length?`; no respondieron ${simuladas.join(", ")} y esas secciones muestran datos simulados`:"")+"."+
       (sinEnviar?" Zona, formato y canal aún no se envían a la API.":"");
     render();
   }).catch(err=>{
