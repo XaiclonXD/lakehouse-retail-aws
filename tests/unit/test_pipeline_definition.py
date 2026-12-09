@@ -22,11 +22,12 @@ def test_every_transition_goes_to_a_state_that_exists():
     assert missing == []
 
 
-def test_the_pipeline_ends_in_gold_after_silver_after_bronze():
+def test_the_pipeline_goes_bronze_silver_gold_then_serving():
     states = definition["States"]
     assert states["ToBronze"]["Next"] == "ToSilver"
     assert states["ToSilver"]["Next"] == "ToGold"
-    assert states["ToGold"]["Next"] == "RecordRunSucceeded"
+    assert states["ToGold"]["Next"] == "LoadServing"
+    assert states["LoadServing"]["Next"] == "RecordRunSucceeded"
 
 
 def test_desde_starts_the_run_at_that_step_and_rejects_anything_else():
@@ -35,7 +36,7 @@ def test_desde_starts_the_run_at_that_step_and_rejects_anything_else():
     assert choice["Default"] == "Ingest"
     targets = {rule["Condition"].split("= '")[-1].split("'")[0]: rule["Next"]
                for rule in choice["Choices"] if "= '" in rule["Condition"]}
-    assert targets == {"bronze": "ToBronze", "silver": "ToSilver", "gold": "ToGold"}
+    assert targets == {"bronze": "ToBronze", "silver": "ToSilver", "gold": "ToGold", "serving": "LoadServing"}
     invalid = choice["Choices"][0]  # checked first, so a typo never falls through to the full ingest
     assert invalid["Next"] == "RecordRunFailed" and invalid["Assign"]["run_error"]["Error"] == "EntradaInvalida"
 

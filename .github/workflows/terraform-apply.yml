@@ -52,9 +52,26 @@ jobs:
           echo "::add-mask::$url"
           echo "TF_VAR_neon_jdbc_url=$url" >> "$GITHUB_ENV"
 
+      # Neon project 2 (dw). Until NEON_DW_CREDENTIALS is set the apply still passes with a placeholder
+      # URL, so other changes deploy; load_serving then fails saying the secret is missing.
+      - name: Neon dw JDBC URL from the GitHub secret
+        env:
+          NEON_DW: ${{ secrets.NEON_DW_CREDENTIALS }}
+        run: |
+          if [ -n "$NEON_DW" ] && jq -e '.host and .port and .dbname' <<< "$NEON_DW" > /dev/null; then
+            url=$(jq -r '"jdbc:postgresql://\(.host):\(.port)/\(.dbname)?sslmode=require"' <<< "$NEON_DW")
+          else
+            echo "::warning::NEON_DW_CREDENTIALS is not set in the $ENV environment: load_serving will fail until it is (docs/neon_dw.md)"
+            url="jdbc:postgresql://placeholder.invalid:5432/placeholder?sslmode=require"
+          fi
+          echo "::add-mask::$url"
+          echo "TF_VAR_neon_dw_jdbc_url=$url" >> "$GITHUB_ENV"
+
       - run: terraform apply -input=false -auto-approve -var-file=environments/$ENV/terraform.tfvars
         env:
           TF_VAR_neon_db_credentials: ${{ secrets.NEON_DB_CREDENTIALS }} # GitHub environment secrets
+          TF_VAR_neon_dw_credentials: ${{ secrets.NEON_DW_CREDENTIALS }}
+          TF_VAR_neon_dw_api_credentials: ${{ secrets.NEON_DW_API_CREDENTIALS }}
           TF_VAR_gcp_service_account_key: ${{ secrets.GCP_SERVICE_ACCOUNT_KEY }}
           TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }} # variable del repositorio (Settings > Variables)
 

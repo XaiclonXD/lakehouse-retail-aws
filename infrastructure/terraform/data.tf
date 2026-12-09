@@ -62,7 +62,7 @@ data "aws_iam_policy_document" "glue_secrets_access" {
 
 data "aws_region" "current" {}
 
-# extract_neon: read the neon Glue connection and the secret it points to
+# extract_neon and load_serving: read their Neon Glue connection and the secret it points to
 data "aws_iam_policy_document" "glue_neon_connection" {
   statement {
     sid     = "GetNeonConnection"
@@ -72,6 +72,7 @@ data "aws_iam_policy_document" "glue_neon_connection" {
     resources = [
       "arn:aws:glue:${data.aws_region.current.region}:${aws_glue_connection.neon.catalog_id}:catalog",
       aws_glue_connection.neon.arn,
+      aws_glue_connection.neon_dw.arn,
     ]
   }
 
@@ -79,7 +80,7 @@ data "aws_iam_policy_document" "glue_neon_connection" {
     sid       = "ReadNeonSecret"
     effect    = "Allow"
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.neon_db.arn]
+    resources = [aws_secretsmanager_secret.neon_db.arn, aws_secretsmanager_secret.neon_dw.arn]
   }
 }
 

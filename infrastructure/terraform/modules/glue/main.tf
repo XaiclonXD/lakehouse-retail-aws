@@ -54,6 +54,22 @@ locals {
         "spark.sql.catalog.glue_catalog.io-impl=org.apache.iceberg.aws.s3.S3FileIO",
       ])
     }
+    load_serving = {
+      "--gold_database"  = aws_glue_catalog_database.layer["gold"].name
+      "--dw_connection"  = var.dw_connection
+      "--dw_reader_role" = "api_lectura" # read-only role of the API, created once by hand (docs/neon_dw.md)
+      # Same driver as extract_neon
+      "--extra-jars"       = "s3://${var.scripts_bucket}/glue/jars/postgresql.jar"
+      "--user-jars-first"  = "true"
+      "--datalake-formats" = "iceberg"
+      "--conf" = join(" --conf ", [
+        "spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        "spark.sql.catalog.glue_catalog=org.apache.iceberg.spark.SparkCatalog",
+        "spark.sql.catalog.glue_catalog.warehouse=s3://${var.lakehouse_bucket}/gold/",
+        "spark.sql.catalog.glue_catalog.catalog-impl=org.apache.iceberg.aws.glue.GlueCatalog",
+        "spark.sql.catalog.glue_catalog.io-impl=org.apache.iceberg.aws.s3.S3FileIO",
+      ])
+    }
   }
 }
 

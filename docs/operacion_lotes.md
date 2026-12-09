@@ -51,12 +51,13 @@ con la entrada `desde`. Así no se vuelve a sacar todo Neon (≈ 9 M filas) en c
 
 | Entrada | Corre | Para qué |
 |---|---|---|
-| `{"full_refresh": true}` | ingesta → bronze → silver → gold | la primera prueba completa: copia otra vez lotes y catálogos y saca Neon |
-| `{"desde": "bronze", "reprocesar_desde": "<primer día de landing>"}` | bronze → silver → gold | rehacer bronze con lo que ya está en landing |
-| `{"desde": "silver"}` | silver → gold | probar un cambio de `to_silver` |
-| `{"desde": "gold"}` | gold | probar un cambio de `to_gold` |
+| `{"full_refresh": true}` | ingesta → bronze → silver → gold → serving | la primera prueba completa: copia otra vez lotes y catálogos y saca Neon |
+| `{"desde": "bronze", "reprocesar_desde": "<primer día de landing>"}` | bronze → silver → gold → serving | rehacer bronze con lo que ya está en landing |
+| `{"desde": "silver"}` | silver → gold → serving | probar un cambio de `to_silver` |
+| `{"desde": "gold"}` | gold → serving | probar un cambio de `to_gold` |
+| `{"desde": "serving"}` | serving | volver a cargar Neon `dw` desde gold ([neon_dw.md](neon_dw.md)) |
 
-Un valor que no sea `ingesta`, `bronze`, `silver` o `gold` hace fallar la ejecución con el
+Un valor que no sea `ingesta`, `bronze`, `silver`, `gold` o `serving` hace fallar la ejecución con el
 error `EntradaInvalida`, en vez de correr la ingesta completa. La ejecución guarda el paso de
 inicio en el campo `desde` de su ítem `RUN#…` en la tabla de estado.
 
@@ -90,7 +91,7 @@ mejor no pasar `lotes`.
 | (vacía) `{}` | — | Lotes por defecto, solo se copia lo nuevo o cambiado |
 | `full_refresh` | `true` (booleano JSON) | Vuelve a copiar completos los lotes pedidos y los catálogos. Un texto como `"true"` no cuenta |
 | `lotes` | lista, o texto separado por comas | Reemplaza la lista por defecto; todos deben existir |
-| `desde` | `"ingesta"`, `"bronze"`, `"silver"` o `"gold"` | Empieza en ese paso y se salta los anteriores (ver *Probar el pipeline hasta gold*) |
+| `desde` | `"ingesta"`, `"bronze"`, `"silver"`, `"gold"` o `"serving"` | Empieza en ese paso y se salta los anteriores (ver *Probar el pipeline hasta gold*) |
 | `reprocesar_desde` | fecha `"AAAA-MM-DD"` | `to_bronze` carga todos los días de landing desde esa fecha hasta la de la ejecución |
 
 ## Tiempo
