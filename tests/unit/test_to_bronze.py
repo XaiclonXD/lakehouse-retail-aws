@@ -74,7 +74,7 @@ def test_landing_keys_reads_every_page():
 
 def test_load_refuses_a_range_that_ends_before_it_starts():
     with pytest.raises(ValueError):
-        mod.load(None, None, "b", "bronze_dev", "2026-12-08", "2026-12-07")
+        mod.load(None, [], "s3://b", "bronze_dev", "2026-12-08", "2026-12-07")
 
 
 def test_read_unit_joins_lotes_by_column_name(tmp_path):
@@ -100,3 +100,11 @@ def test_read_unit_joins_lotes_by_column_name(tmp_path):
     assert [(r.producto_id, r.cantidad, r.nuevo, r._lote, str(r._fecha_ingesta)) for r in rows] == [
         ("p1", "3", None, "lote_01", "2026-12-07"), ("p2", "5", "x", "lote_02", "2026-12-08")]
     assert all(r._origen == "lotes" and len(r._hash_registro) == 64 for r in rows)
+
+
+def test_csv_options_sniffs_the_regional_export_of_lote_03():
+    regional = "TIENDA;NOMBRE;VR_TOTAL\r\nBOG025;Ceiba Súper Marsella;87968,00\r\n".encode("cp1252")
+    assert mod.csv_options(regional) == {"sep": ";", "encoding": "windows-1252"}
+    assert mod.csv_options("cod_tienda,nombre\nBOG025,Súper\n".encode("utf-8")) == {"sep": ",", "encoding": "UTF-8"}
+    # a UTF-8 character cut at the end of the sample is not taken for another encoding
+    assert mod.csv_options("a,b\nSú".encode("utf-8")[:-1])["encoding"] == "UTF-8"

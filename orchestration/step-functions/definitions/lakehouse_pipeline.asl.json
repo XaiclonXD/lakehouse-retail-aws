@@ -1,5 +1,5 @@
 {
-  "Comment": "Ingest: Drive Lambda + Neon Glue job in parallel, then the to_bronze Glue job, all three with the execution's start date as ingest_date so landing and bronze agree on the day. Every run and task is recorded in the pipeline state table (PIPELINE_RUN / TASK_RUN items).",
+  "Comment": "Ingest: Drive Lambda + Neon Glue job in parallel, then the to_bronze Glue job, all three with the execution's start date as ingest_date so landing and bronze agree on the day, then to_silver, which rebuilds silver from all of bronze. Every run and task is recorded in the pipeline state table (PIPELINE_RUN / TASK_RUN items).",
   "QueryLanguage": "JSONata",
   "StartAt": "RecordRunStarted",
   "States": {
@@ -338,6 +338,35 @@
         "Arguments": {
           "--ingest_date": "{% $substring($states.context.Execution.StartTime, 0, 10) %}"
         }
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.TaskFailed"
+          ],
+          "IntervalSeconds": 60,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "RecordRunFailed",
+          "Assign": {
+            "run_error": "{% $states.errorOutput %}"
+          }
+        }
+      ],
+      "Next": "ToSilver"
+    },
+    "ToSilver": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Arguments": {
+        "JobName": "to_silver_${environment}"
       },
       "Retry": [
         {

@@ -1,0 +1,2 @@
+# Los scripts de bash se corren en Linux/WSL: con CRLF fallan ($'\r': command not found)
+*.sh text eol=lf

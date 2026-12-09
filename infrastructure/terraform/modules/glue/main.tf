@@ -28,6 +28,19 @@ locals {
         "spark.sql.catalog.glue_catalog.io-impl=org.apache.iceberg.aws.s3.S3FileIO",
       ])
     }
+    to_silver = {
+      "--bronze_database"  = aws_glue_catalog_database.layer["bronze"].name
+      "--silver_database"  = aws_glue_catalog_database.layer["silver"].name
+      "--datalake-formats" = "iceberg"
+      # Same catalog as to_bronze; new tables land under silver/ (silver_<env>.db/<table>)
+      "--conf" = join(" --conf ", [
+        "spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        "spark.sql.catalog.glue_catalog=org.apache.iceberg.spark.SparkCatalog",
+        "spark.sql.catalog.glue_catalog.warehouse=s3://${var.lakehouse_bucket}/silver/",
+        "spark.sql.catalog.glue_catalog.catalog-impl=org.apache.iceberg.aws.glue.GlueCatalog",
+        "spark.sql.catalog.glue_catalog.io-impl=org.apache.iceberg.aws.s3.S3FileIO",
+      ])
+    }
   }
 }
 
