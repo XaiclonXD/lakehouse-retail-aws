@@ -123,7 +123,8 @@ variable "api_allowed_origins" {
   description = "Origins allowed to call the dashboard API from a browser"
   type        = list(string)
   default = [
-    "http://localhost:3000",         # local development
-    "https://ceiba-zeta.vercel.app", # dashboard on Vercel
+    "http://localhost:3000",                         # local development
+    "https://ceiba-zeta.vercel.app",                 # dashboard on Vercel (previous)
+    "https://lakehouse-retail-aws-front.vercel.app", # dashboard on Vercel (repo-connected project)
   ]
 }

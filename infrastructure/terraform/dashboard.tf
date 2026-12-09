@@ -26,7 +26,9 @@ locals {
     } : key => "SEARCH('{Lakehouse,Job,Tabla} MetricName=\"${spec[0]}\" Job=\"${spec[1]}_${var.environment}\"', 'Maximum', 3600)"
   }
 
-  # Glue observability metrics of this environment's jobs (JobRunId ALL = the whole run)
+  # Glue observability metrics of this environment's jobs, by exact name. JobRunId is not filtered:
+  # Glue publishes the run id or "ALL" depending on the metric
+  glue_jobs = "(${join(" OR ", [for job in local.dashboard_jobs : "JobName=\"${job}_${var.environment}\""])})"
   glue_search = {
     for key, spec in {
       utilization   = ["glue.driver.workerUtilization", "Average"]
@@ -34,7 +36,7 @@ locals {
       heap_executor = ["glue.ALL.memory.heap.used.percentage", "Maximum"]
       errors        = ["glue.error.ALL", "Sum"]
       succeeded     = ["glue.succeed.ALL", "Sum"]
-    } : key => "SEARCH('{Glue,JobName,JobRunId,ObservabilityGroup,Type} MetricName=\"${spec[0]}\" JobRunId=\"ALL\" ${var.environment}', '${spec[1]}', 300)"
+    } : key => "SEARCH('{Glue,JobName,JobRunId,ObservabilityGroup,Type} MetricName=\"${spec[0]}\" ${local.glue_jobs}', '${spec[1]}', 300)"
   }
 
   dashboard_widgets = [
@@ -102,7 +104,7 @@ locals {
       type = "metric", x = 0, y = 15, width = 12, height = 6
       properties = {
         title       = "Uso de los workers de Glue (%)", region = var.region, view = "timeSeries"
-        metrics     = [[{ expression = local.glue_search.utilization, id = "e1", label = "" }]]
+        metrics     = [[{ expression = local.glue_search.utilization, id = "e1", label = "$${PROP('Dim.JobName')}" }]]
         yAxis       = { left = { min = 0, max = 100, showUnits = false } }
         annotations = { horizontal = [{ value = 50, label = "por debajo, más workers no ayudan" }] }
       }
@@ -112,8 +114,8 @@ locals {
       properties = {
         title = "Memoria de Glue: heap usado (%)", region = var.region, view = "timeSeries"
         metrics = [
-          [{ expression = local.glue_search.heap_driver, id = "e1", label = "driver" }],
-          [{ expression = local.glue_search.heap_executor, id = "e2", label = "executors" }],
+          [{ expression = local.glue_search.heap_driver, id = "e1", label = "driver $${PROP('Dim.JobName')}" }],
+          [{ expression = local.glue_search.heap_executor, id = "e2", label = "executors $${PROP('Dim.JobName')}" }],
         ]
         yAxis       = { left = { min = 0, max = 100, showUnits = false } }
         annotations = { horizontal = [{ value = 90, label = "riesgo de quedarse sin memoria", color = "#d62728" }] }
@@ -126,7 +128,7 @@ locals {
       properties = {
         title                = "Silver: filas por tabla (máximo del rango)", region = var.region, view = "bar"
         setPeriodToTimeRange = true
-        metrics              = [[{ expression = local.lakehouse_search.silver_filas, id = "e1", label = "" }]]
+        metrics              = [[{ expression = local.lakehouse_search.silver_filas, id = "e1", label = "$${PROP('Dim.Tabla')}" }]]
       }
     },
     {
@@ -135,9 +137,9 @@ locals {
         title                = "Silver: filas descartadas por tabla (máximo del rango)", region = var.region, view = "bar"
         setPeriodToTimeRange = true
         metrics = [
-          [{ expression = local.lakehouse_search.rechazadas, id = "e1", label = "rechazadas" }],
-          [{ expression = local.lakehouse_search.duplicados, id = "e2", label = "duplicados exactos" }],
-          [{ expression = local.lakehouse_search.versiones, id = "e3", label = "versiones descartadas" }],
+          [{ expression = local.lakehouse_search.rechazadas, id = "e1", label = "rechazadas $${PROP('Dim.Tabla')}" }],
+          [{ expression = local.lakehouse_search.duplicados, id = "e2", label = "duplicados $${PROP('Dim.Tabla')}" }],
+          [{ expression = local.lakehouse_search.versiones, id = "e3", label = "versiones $${PROP('Dim.Tabla')}" }],
         ]
       }
     },
@@ -147,14 +149,14 @@ locals {
       type = "metric", x = 0, y = 28, width = 10, height = 7
       properties = {
         title   = "Gold: filas por tabla (máximo del rango)", region = var.region, view = "bar", setPeriodToTimeRange = true
-        metrics = [[{ expression = local.lakehouse_search.gold_filas, id = "e1", label = "" }]]
+        metrics = [[{ expression = local.lakehouse_search.gold_filas, id = "e1", label = "$${PROP('Dim.Tabla')}" }]]
       }
     },
     {
       type = "metric", x = 10, y = 28, width = 10, height = 7
       properties = {
         title   = "Neon dw: filas por tabla (máximo del rango)", region = var.region, view = "bar", setPeriodToTimeRange = true
-        metrics = [[{ expression = local.lakehouse_search.dw_filas, id = "e1", label = "" }]]
+        metrics = [[{ expression = local.lakehouse_search.dw_filas, id = "e1", label = "$${PROP('Dim.Tabla')}" }]]
       }
     },
     {
@@ -206,8 +208,8 @@ locals {
       properties = {
         title = "Glue: corridas exitosas y errores", region = var.region, view = "timeSeries", period = 300
         metrics = [
-          [{ expression = local.glue_search.succeeded, id = "e1", label = "exitosas" }],
-          [{ expression = local.glue_search.errors, id = "e2", label = "errores" }],
+          [{ expression = local.glue_search.succeeded, id = "e1", label = "exitosas $${PROP('Dim.JobName')}" }],
+          [{ expression = local.glue_search.errors, id = "e2", label = "errores $${PROP('Dim.JobName')}" }],
         ]
       }
     },
@@ -257,7 +259,7 @@ locals {
           "SOURCE '/aws-glue/jobs/output'",
           "| filter @message like /to_silver: \\w+: bronze \\d+/",
           "| parse @message /to_silver: (?<tabla>\\w+): bronze (?<bronze>\\d+), rechazadas (?<rechazadas>\\d+), duplicados (?<duplicados>\\d+), versiones (?<versiones>\\d+) -> silver (?<silver>\\d+) ?(?<nota>.*)/",
-          "| fields @timestamp, tabla, bronze, rechazadas, duplicados, versiones, silver, nota",
+          "| display @timestamp, tabla, bronze, rechazadas, duplicados, versiones, silver, nota",
           "| sort @timestamp desc | limit 40",
         ])
       }
