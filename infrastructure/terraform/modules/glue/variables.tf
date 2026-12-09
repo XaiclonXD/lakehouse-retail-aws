@@ -23,6 +23,11 @@ variable "neon_connection" {
   type        = string
 }
 
+variable "dw_connection" {
+  description = "Glue JDBC connection name of the Neon dw (project 2), for the load_serving job"
+  type        = string
+}
+
 variable "state_table" {
   description = "DynamoDB pipeline state table (extract_neon records its TASK_RUN there)"
   type        = string

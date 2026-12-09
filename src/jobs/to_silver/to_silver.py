@@ -53,6 +53,7 @@ The Iceberg catalog (glue_catalog) is configured by --datalake-formats and --con
 import logging
 import re
 import sys
+import time
 import unicodedata
 from datetime import datetime, timezone
 from functools import reduce
@@ -672,6 +673,26 @@ def configure(spark):
     spark.conf.set("spark.sql.constraintPropagation.enabled", "false")
 
 
+
+# ------------------------------------------------------------------------ CloudWatch metrics --
+
+def publish_metrics(metrics):
+    """Sends [(name, tabla or None, value, unit)] to CloudWatch, namespace Lakehouse, dimension Job =
+    the Glue job name (to_silver_dev...), for the pipeline dashboard (infrastructure/terraform/
+    dashboard.tf). A metric that does not get through must not fail the run: errors are only logged."""
+    job = sys.argv[sys.argv.index("--JOB_NAME") + 1] if "--JOB_NAME" in sys.argv else logger.name
+    data = [{"MetricName": name, "Value": float(value), "Unit": unit,
+             "Dimensions": [{"Name": "Job", "Value": job}] + ([{"Name": "Tabla", "Value": tabla}] if tabla else [])}
+            for name, tabla, value, unit in metrics]
+    try:
+        import boto3
+        client = boto3.client("cloudwatch")
+        for i in range(0, len(data), 500):
+            client.put_metric_data(Namespace="Lakehouse", MetricData=data[i:i + 500])
+    except Exception:
+        logger.warning("could not publish %d metrics to CloudWatch", len(data), exc_info=True)
+
+
 def main():
     from awsglue.context import GlueContext
     from awsglue.utils import getResolvedOptions
@@ -682,8 +703,14 @@ def main():
     args = getResolvedOptions(sys.argv, ["JOB_NAME", "bronze_database", "silver_database"])
     spark = GlueContext(SparkContext.getOrCreate()).spark_session
     configure(spark)
-    build(spark, args["bronze_database"], args["silver_database"])
+    counts = build(spark, args["bronze_database"], args["silver_database"])
+    names = ["FilasBronze", "Rechazadas", "DuplicadosExactos", "VersionesDescartadas", "FilasSilver"]
+    publish_metrics([(name, row[1], value, "Count") for row in counts for name, value in zip(names, row[2:7])])
 
 
 if __name__ == "__main__":
-    main()
+    _started = time.monotonic()
+    try:
+        main()
+    finally:  # also for a failed run: the dashboard shows how long it ran before failing
+        publish_metrics([("DuracionSegundos", None, time.monotonic() - _started, "Seconds")])

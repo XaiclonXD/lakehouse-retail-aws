@@ -38,6 +38,36 @@ Si se corrige `to_bronze`, se vuelve a cargar un rango de días corriendo el job
 `--reprocesar_desde <AAAA-MM-DD>` (y opcionalmente `--ingest_date <AAAA-MM-DD>` como último día).
 Cada día del rango reemplaza su partición; los demás no se tocan.
 
+Desde Step Functions, sin volver a ingerir, y siguiendo con silver y gold:
+```json
+{"desde": "bronze", "reprocesar_desde": "2026-12-02"}
+```
+El último día del rango es la fecha de la ejecución.
+
+## Probar el pipeline hasta gold
+
+Cada capa se reconstruye desde la anterior, así que una prueba puede empezar en cualquier paso
+con la entrada `desde`. Así no se vuelve a sacar todo Neon (≈ 9 M filas) en cada intento:
+
+| Entrada | Corre | Para qué |
+|---|---|---|
+| `{"full_refresh": true}` | ingesta → bronze → silver → gold → serving | la primera prueba completa: copia otra vez lotes y catálogos y saca Neon |
+| `{"desde": "bronze", "reprocesar_desde": "<primer día de landing>"}` | bronze → silver → gold → serving | rehacer bronze con lo que ya está en landing |
+| `{"desde": "silver"}` | silver → gold → serving | probar un cambio de `to_silver` |
+| `{"desde": "gold"}` | gold → serving | probar un cambio de `to_gold` |
+| `{"desde": "serving"}` | serving | volver a cargar Neon `dw` desde gold ([neon_dw.md](neon_dw.md)) |
+
+Un valor que no sea `ingesta`, `bronze`, `silver`, `gold` o `serving` hace fallar la ejecución con el
+error `EntradaInvalida`, en vez de correr la ingesta completa. La ejecución guarda el paso de
+inicio en el campo `desde` de su ítem `RUN#…` en la tabla de estado.
+
+Qué revisar en Athena al terminar:
+```sql
+SELECT * FROM silver_dev.control_calidad ORDER BY run_ts DESC, tabla;   -- conteos y descartes por tabla
+SELECT tabla, motivo, count(*) FROM silver_dev.rechazos GROUP BY 1, 2;  -- filas rechazadas
+SELECT * FROM gold_dev.control_carga ORDER BY run_ts DESC, tabla;       -- filas de gold y llaves sin dimensión
+```
+
 ## Día de la sustentación: lote 3
 
 La Lambda trae por defecto `lote_01,lote_02,lote_03` (variable `LOTES`). Mientras la carpeta
@@ -61,6 +91,8 @@ mejor no pasar `lotes`.
 | (vacía) `{}` | — | Lotes por defecto, solo se copia lo nuevo o cambiado |
 | `full_refresh` | `true` (booleano JSON) | Vuelve a copiar completos los lotes pedidos y los catálogos. Un texto como `"true"` no cuenta |
 | `lotes` | lista, o texto separado por comas | Reemplaza la lista por defecto; todos deben existir |
+| `desde` | `"ingesta"`, `"bronze"`, `"silver"`, `"gold"` o `"serving"` | Empieza en ese paso y se salta los anteriores (ver *Probar el pipeline hasta gold*) |
+| `reprocesar_desde` | fecha `"AAAA-MM-DD"` | `to_bronze` carga todos los días de landing desde esa fecha hasta la de la ejecución |
 
 ## Tiempo
 

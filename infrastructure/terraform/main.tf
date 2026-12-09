@@ -59,6 +59,18 @@ resource "aws_iam_policy" "glue_s3_access" {
   tags = local.tags
 }
 
+resource "aws_iam_policy" "glue_metrics" {
+  name   = "glue-metrics-${var.environment}"
+  policy = data.aws_iam_policy_document.glue_metrics.json
+
+  tags = local.tags
+}
+
+resource "aws_iam_role_policy_attachment" "glue_metrics" {
+  role       = aws_iam_role.glue_role.name
+  policy_arn = aws_iam_policy.glue_metrics.arn
+}
+
 resource "aws_iam_policy" "glue_secrets_access" {
   name   = "glue-secrets-access-${var.environment}"
   policy = data.aws_iam_policy_document.glue_secrets_access.json
@@ -97,6 +109,7 @@ module "glue" {
   scripts_bucket   = module.s3.bucket_names.scripts
   lakehouse_bucket = module.s3.bucket_names.lakehouse
   neon_connection  = aws_glue_connection.neon.name
+  dw_connection    = aws_glue_connection.neon_dw.name
   state_table      = aws_dynamodb_table.pipeline_state.name
   tags             = local.tags
 }
@@ -183,6 +196,35 @@ resource "aws_iam_policy" "glue_neon_connection" {
 resource "aws_iam_role_policy_attachment" "glue_neon_connection" {
   role       = aws_iam_role.glue_role.name
   policy_arn = aws_iam_policy.glue_neon_connection.arn
+}
+
+# Neon project 2: the dw that load_serving rebuilds after every to_gold and the API reads
+resource "aws_secretsmanager_secret" "neon_dw" {
+  name        = "lakehouse-retail/${var.environment}/neon-dw"
+  description = "Neon dw (project 2) credentials for the ${var.environment} lakehouse; owner role, used by load_serving"
+
+  tags = local.tags
+}
+
+resource "aws_secretsmanager_secret_version" "neon_dw" {
+  secret_id = aws_secretsmanager_secret.neon_dw.id
+  # "{}" until NEON_DW_CREDENTIALS is set: the apply passes and load_serving fails saying so
+  secret_string_wo         = coalesce(var.neon_dw_credentials, "{}")
+  secret_string_wo_version = 3 # bump to push a changed NEON_DW_CREDENTIALS
+}
+
+# Read by load_serving through the API, like extract_neon's: no VPC, so no physical requirements
+resource "aws_glue_connection" "neon_dw" {
+  name            = "neon_dw_${var.environment}"
+  connection_type = "JDBC"
+
+  connection_properties = {
+    JDBC_CONNECTION_URL = var.neon_dw_jdbc_url
+    JDBC_ENFORCE_SSL    = "true"
+    SECRET_ID           = aws_secretsmanager_secret.neon_dw.name
+  }
+
+  tags = local.tags
 }
 
 resource "aws_secretsmanager_secret" "gcp_service_account" {

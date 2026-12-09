@@ -58,6 +58,21 @@ jobs:
           rm -f aws_err.txt
           echo "::add-mask::$url"
           echo "TF_VAR_neon_jdbc_url=$url" >> "$GITHUB_ENV"
+      # Same for the dw (project 2); an empty "{}" secret (NEON_DW_CREDENTIALS not set yet) also plans with the placeholder
+      - name: Neon dw JDBC URL from Secrets Manager
+        run: |
+          url="jdbc:postgresql://placeholder.invalid:5432/placeholder?sslmode=require"
+          if secret=$(aws secretsmanager get-secret-value --secret-id "lakehouse-retail/$ENV/neon-dw" --query SecretString --output text 2> aws_err.txt); then
+            if jq -e '.host and .port and .dbname' <<< "$secret" > /dev/null; then
+              url=$(jq -r '"jdbc:postgresql://\(.host):\(.port)/\(.dbname)?sslmode=require"' <<< "$secret")
+            fi
+          elif ! grep -q ResourceNotFoundException aws_err.txt; then
+            cat aws_err.txt >&2
+            exit 1
+          fi
+          rm -f aws_err.txt
+          echo "::add-mask::$url"
+          echo "TF_VAR_neon_dw_jdbc_url=$url" >> "$GITHUB_ENV"
       # -lock=false: plan never writes state, and a cancelled run must not leave a stale lock that blocks apply
       - run: terraform plan -input=false -no-color -lock=false -var-file=environments/$ENV/terraform.tfvars -out=tfplan
 

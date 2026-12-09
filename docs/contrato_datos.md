@@ -20,16 +20,74 @@ el acuerdo entre quien construye gold/dw (Didier) y quien construye la API.
 | agg_pagos_dia | Agregado | fecha × tienda × medio de pago | /kpis/canales-pagos (por definir) |
 | fact_metas | Hecho | tienda × mes | /kpis/ventas, /kpis/tiendas (por definir) |
 | agg_ventas_marca | Agregado | fecha × tienda × canal × marca | /kpis/productos |
+| dim_producto | Dimensión | producto | (ninguno por ahora; en dw porque el PDF pide todas las dimensiones) |
+| dim_cliente | Dimensión | cliente, solo con el hash del documento | (ninguno por ahora) |
+
+`fact_ventas` (una línea de factura) y `fact_pagos` (un pago) no van al dw. Se quedan en gold, en
+S3, y se consultan con Athena. Así lo pide el PDF: Neon tiene un límite de 1 GB, la carga con
+`dw_carga` y swap necesita dos copias a la vez mientras corre, y ningún endpoint necesita el grano
+atómico.
+
+### 1.1 Diferencias con el modelo estrella del PDF
+
+Este contrato es el que se implementa (`to_gold` y `load_serving`). En estos puntos se aparta a
+propósito del diagrama *Modelo estrella · Gold (S3 Parquet) y serving (Neon)* del enunciado.
+
+**Agregados del dw.** El PDF pide tres agregados: `agg_ventas_dia` (fecha, tienda, canal,
+categoría), `agg_ventas_hora` y `agg_pagos_dia`. El dw tiene cinco:
+
+| PDF | dw | Por qué |
+|---|---|---|
+| `agg_ventas_dia` con grano fecha × tienda × canal × **categoría** | `agg_ventas_dia` (fecha × tienda × canal) y `agg_ventas_categoria` (fecha × tienda × canal × categoría) | `num_facturas` no se puede sumar por categoría: una factura con productos de tres categorías se contaría tres veces en el ticket promedio. Sin la categoría, `agg_ventas_dia` da el número exacto de facturas. La venta por categoría queda en su propia tabla, sin `num_facturas` |
+| — | `agg_ventas_marca` (fecha × tienda × canal × marca) | La pregunta *Productos* del tablero pide top de marcas y el peso de la marca propia, y ninguno de los agregados del PDF tiene marca |
+| `agg_ventas_hora`, `agg_pagos_dia` | iguales | — |
+
+Las dos tablas de ventas por producto suman lo mismo que `agg_ventas_dia`: las tres excluyen las
+facturas anuladas y salen de `fact_ventas`.
+
+**Tipos.**
+
+| Columna | PDF | dw | Por qué |
+|---|---|---|---|
+| `dim_tienda.cod_tienda` | VARCHAR(10) | VARCHAR(20) | La fila `-1` lleva el código `DESCONOCIDO` (11 caracteres) |
+| `dim_producto.sku` | VARCHAR(12) | VARCHAR(20) | Igual que `cod_tienda` |
+| `dim_canal.cod_canal`, `dim_medio_pago.cod_medio_pago` | VARCHAR | VARCHAR(20) | Igual que `cod_tienda` |
+| `dim_fecha.nombre_festivo` | VARCHAR(60) | VARCHAR(120) | Dos festivos el mismo día van juntos: `A / B` |
+| `dim_cliente.cliente_hash` | CHAR(64) | VARCHAR(64) | Los clientes reales llevan el SHA-256 en hexadecimal (64 caracteres), pero las filas `-1` y `-2` llevan `CONSUMIDOR FINAL` y `DESCONOCIDO`. Con CHAR(64) quedarían rellenas con espacios |
+| `dim_tienda.area_venta_m2` | NUMERIC | NUMERIC(8,2) | Se fija la precisión |
+| `dim_tienda.cod_municipio_dane` | VARCHAR | VARCHAR(5) | El código DIVIPOLA siempre tiene 5 dígitos |
+| `dim_fecha.nombre_dia` | VARCHAR | VARCHAR(12) | Se fija el tamaño |
+
+**Filas especiales.** Cada dimensión tiene la fila `-1` (DESCONOCIDO). El PDF solo la muestra en
+`dim_cliente`, como consumidor final. En `dim_cliente` se agrega además la fila `-2`, para un
+documento que no está en el catálogo de clientes, y así no se confunde con el consumidor final.
 
 ## 2. Dimensiones (SCD tipo 1: se sobrescriben)
 
-Llaves: `_sk` sustituta · NK natural.
+Todas las dimensiones son SCD tipo 1, como pide el PDF. `to_gold` las reconstruye completas en cada
+corrida con el último estado de silver, sin historial. Si cambia, por ejemplo, la zona o el formato
+de una tienda, sus ventas pasadas también quedan con el valor nuevo. `dim_tienda_horario` guarda solo
+el horario vigente en la fecha de la corrida, aunque silver tenga `vigente_desde` y `vigente_hasta`.
+El tipo 2 era opcional (bonificación) y no se implementó.
+
+**Las llaves sustitutas no son estables entre corridas.** `fecha_sk` (aaaammdd) y `hora_sk` (0-23)
+salen de su valor y no cambian. Las demás se numeran por la llave natural en cada corrida, así que
+una tienda nueva puede correr el `tienda_sk` de las siguientes. Los hechos y los agregados se
+reconstruyen en la misma corrida y `load_serving` reemplaza el dw completo, así que dentro del dw
+siempre cuadran. La API debe filtrar por los códigos naturales (`cod_tienda`, `cod_canal`, etc.) y
+nunca guardar un `_sk` entre peticiones.
+
+Llaves: `_sk` sustituta · NK natural. Cada dimensión tiene una fila `-1` (DESCONOCIDO) para los
+hechos cuya llave natural falta o no está en la dimensión; en `dim_cliente`, `-1` es consumidor final
+y `-2` un cliente que no está en el catálogo. Los códigos naturales son `VARCHAR(20)` para que quepa
+`DESCONOCIDO`. Las columnas y llaves de cada tabla en `dw` están en `DW` de
+`src/jobs/load_serving/load_serving.py` ([neon_dw.md](neon_dw.md)).
 
 ### dim_tienda · grano: una tienda
 | Columna | Tipo | Nulo | Llave | Nota |
 |---|---|---|---|---|
 | tienda_sk | INTEGER | NO | PK | |
-| cod_tienda | VARCHAR(10) | NO | NK | |
+| cod_tienda | VARCHAR(20) | NO | NK | |
 | nombre | VARCHAR | NO | | |
 | formato | VARCHAR | NO | | dominio cerrado; es el filtro `formato_tienda` |
 | estado | VARCHAR | NO | | un carácter; significado por confirmar |
@@ -70,7 +128,7 @@ Llaves: `_sk` sustituta · NK natural.
 | nombre_dia | VARCHAR | NO | | |
 | es_fin_semana | BOOLEAN | NO | | |
 | es_festivo | BOOLEAN | NO | | filtro `tipo_dia` de /kpis/horas-pico |
-| nombre_festivo | VARCHAR(60) | SÍ | | |
+| nombre_festivo | VARCHAR(120) | SÍ | | dos festivos el mismo día van juntos: `A / B` |
 
 ### dim_hora · grano: una hora del día
 | Columna | Tipo | Nulo | Llave | Nota |
@@ -83,7 +141,7 @@ Llaves: `_sk` sustituta · NK natural.
 | Columna | Tipo | Nulo | Llave | Nota |
 |---|---|---|---|---|
 | canal_sk | SMALLINT | NO | PK | |
-| cod_canal | VARCHAR | NO | NK | el filtro `canal` usa este código |
+| cod_canal | VARCHAR(20) | NO | NK | el filtro `canal` usa este código |
 | nombre | VARCHAR | NO | | |
 | es_digital | BOOLEAN | NO | | |
 
@@ -91,7 +149,7 @@ Llaves: `_sk` sustituta · NK natural.
 | Columna | Tipo | Nulo | Llave | Nota |
 |---|---|---|---|---|
 | medio_pago_sk | SMALLINT | NO | PK | |
-| cod_medio_pago | VARCHAR | NO | NK | |
+| cod_medio_pago | VARCHAR(20) | NO | NK | |
 | nombre | VARCHAR | NO | | |
 | tipo | VARCHAR(12) | NO | | |
 
@@ -173,6 +231,13 @@ Llaves: `_sk` sustituta · NK natural.
 | canal | dim_canal.cod_canal | join por `canal_sk`; solo en tablas que tienen canal |
 
 **Campo `filtros` de cada respuesta:** devuelve los parámetros recibidos; no sale del dw.
+
+**Periodo:** se filtra con `fecha_sk BETWEEN desde AND hasta` (aaaammdd), sin unir con `dim_fecha`.
+Si falta un extremo, se usa la primera o la última fecha con ventas de `agg_ventas_dia`. No se usa
+`fact_metas` para esto, porque sus metas llegan hasta meses que todavía no tienen ventas.
+
+**Miembro desconocido:** las listas de tiendas y de territorio dejan fuera la tienda `-1`
+(DESCONOCIDO). Los totales sí la incluyen.
 
 **Códigos:** `cod_municipio` y `cod_departamento` salen de `dim_tienda` y se devuelven como texto, nunca como número.
 

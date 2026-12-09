@@ -9,6 +9,11 @@ output "lambda_function_name" {
 }
 
 output "lambda_role_name" {
-  description = "Role of the api_kpis Lambda (to grant it the Neon dw read-only secret later)"
+  description = "Role of the api_kpis Lambda (api.tf grants it the Neon dw read-only secret)"
   value       = aws_iam_role.api.name
+}
+
+output "api_id" {
+  description = "Id of the HTTP API (CloudWatch dashboard: AWS/ApiGateway ApiId dimension)"
+  value       = aws_apigatewayv2_api.http.id
 }
