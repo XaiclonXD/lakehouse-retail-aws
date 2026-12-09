@@ -4,6 +4,7 @@ El esquema `dw` vive en un proyecto de Neon aparte del OLTP (proyecto 1). Lo lle
 `load_serving` después de cada `to_gold`, y la API (`api_kpis`) solo lo lee. Tiene todas las
 dimensiones, `fact_metas` y los agregados de [contrato_datos.md](contrato_datos.md).
 `fact_ventas` y `fact_pagos` se quedan en gold y se consultan con Athena, porque no caben en Neon.
+En qué se aparta del modelo estrella del PDF, y por qué: [contrato_datos.md § 1.1](contrato_datos.md#11-diferencias-con-el-modelo-estrella-del-pdf).
 
 ## Puesta en marcha (una sola vez por ambiente)
 
