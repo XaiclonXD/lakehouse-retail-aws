@@ -17,6 +17,9 @@ resource "aws_secretsmanager_secret" "neon_dw_api" {
   name        = "lakehouse-retail/${var.environment}/neon-dw-api"
   description = "Neon dw read-only role (api_lectura) for the ${var.environment} api_kpis Lambda"
 
+  # Delete at once on destroy; otherwise the name stays reserved and the next apply fails
+  recovery_window_in_days = 0
+
   tags = local.tags
 }
 
