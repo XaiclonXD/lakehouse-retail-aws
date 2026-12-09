@@ -118,6 +118,8 @@ resource "aws_glue_job" "job" {
   default_arguments = merge({
     "--enable-metrics"                   = "true"
     "--enable-continuous-cloudwatch-log" = "true"
+    # Worker utilization, memory, errors and records read/written per job (dashboard.tf)
+    "--enable-observability-metrics" = "true"
   }, lookup(local.job_arguments, each.key, {}))
 
   tags = var.tags

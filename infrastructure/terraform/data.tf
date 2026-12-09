@@ -62,6 +62,23 @@ data "aws_iam_policy_document" "glue_secrets_access" {
 
 data "aws_region" "current" {}
 
+# The Glue jobs publish their duration and row counts for the CloudWatch dashboard (dashboard.tf),
+# only under the Lakehouse namespace
+data "aws_iam_policy_document" "glue_metrics" {
+  statement {
+    sid       = "PublishPipelineMetrics"
+    effect    = "Allow"
+    actions   = ["cloudwatch:PutMetricData"]
+    resources = ["*"] # PutMetricData has no resource ARN; the condition scopes it
+
+    condition {
+      test     = "StringEquals"
+      variable = "cloudwatch:namespace"
+      values   = ["Lakehouse"]
+    }
+  }
+}
+
 # extract_neon and load_serving: read their Neon Glue connection and the secret it points to
 data "aws_iam_policy_document" "glue_neon_connection" {
   statement {

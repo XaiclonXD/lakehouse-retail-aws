@@ -73,6 +73,7 @@ No hay VPC: la única puerta pública es API Gateway.
 | Jobs `to_silver`, `to_gold`, `load_serving` | Declarados en Terraform; scripts pendientes |
 | API (API Gateway y Lambda) | Pendiente |
 | Tablero | Prototipo en `docs/mockups/` |
+| Monitoreo: dashboard de CloudWatch y métricas de los jobs | Listo (ver `docs/monitoreo.md`) |
 
 ## Evidencias de ejecución
 
