@@ -5,7 +5,7 @@ El esquema `dw` vive en un proyecto de Neon aparte del OLTP (proyecto 1). Lo lle
 dimensiones, `fact_metas` y los agregados de [contrato_datos.md](contrato_datos.md).
 `fact_ventas` y `fact_pagos` se quedan en gold y se consultan con Athena, porque no caben en Neon.
 En qué se aparta del modelo estrella del PDF, y por qué: [contrato_datos.md § 1.1](contrato_datos.md#11-diferencias-con-el-modelo-estrella-del-pdf).
-Prod usa la rama `main` del proyecto y dev usa la rama `dev`: ver [Dev y prod](#dev-y-prod).
+Prod usa un proyecto de Neon propio (proyecto 3) y dev usa la rama `dev` del proyecto 2: ver [Dev y prod](#dev-y-prod).
 
 ## Puesta en marcha (una sola vez por ambiente)
 
@@ -39,26 +39,27 @@ Prod usa la rama `main` del proyecto y dev usa la rama `dev`: ver [Dev y prod](#
 
 ## Dev y prod
 
-Los dos ambientes usan el mismo proyecto 2, en ramas distintas de Neon. Cada rama tiene su propio
-cómputo, su propio host y sus propias contraseñas, así que una carga de dev nunca toca prod:
+Cada ambiente tiene su propio proyecto de Neon, así que una carga de dev nunca toca prod y cada uno
+tiene su propio límite de almacenamiento:
 
 ```mermaid
 flowchart LR
-    subgraph neon["Neon, proyecto 2"]
-        main[("rama main<br/>dw de prod")]
+    subgraph neon2["Neon, proyecto 2"]
         dev[("rama dev<br/>dw de dev")]
-        main -. "se creó a partir de" .-> dev
+    end
+    subgraph neon3["Neon, proyecto 3"]
+        prod[("rama main<br/>dw de prod")]
     end
     gh_dev["GitHub environment dev<br/>NEON_DW_CREDENTIALS<br/>NEON_DW_API_CREDENTIALS"] --> sm_dev["Secrets Manager<br/>lakehouse-retail/dev/neon-dw*"]
     gh_prod["GitHub environment prod<br/>NEON_DW_CREDENTIALS<br/>NEON_DW_API_CREDENTIALS"] --> sm_prod["Secrets Manager<br/>lakehouse-retail/prod/neon-dw*"]
     sm_dev --> ls_dev["load_serving_dev<br/>api_kpis dev"] --> dev
-    sm_prod --> ls_prod["load_serving_prod<br/>api_kpis prod"] --> main
+    sm_prod --> ls_prod["load_serving_prod<br/>api_kpis prod"] --> prod
 ```
 
-Una rama de Neon comparte el almacenamiento con la rama de la que nace y solo guarda lo que cambia.
-Pero cada carga reescribe el `dw` completo, así que con el tiempo cada rama ocupa su propio `dw`. Hay
-que revisar el uso del proyecto (*Neon → Settings → Usage*) después de la primera carga de cada
-ambiente. Si pasa del límite del plan, dev puede ir a un proyecto de Neon aparte, con los mismos pasos.
+Prod se pasó a un proyecto aparte porque el plan gratis da 1 GB por proyecto, y una carga ocupa el
+doble del `dw` mientras corre (`dw` y `dw_carga`). El proyecto 3 se preparó con los pasos de
+[Puesta en marcha](#puesta-en-marcha-una-sola-vez-por-ambiente): rol `api_lectura` creado y
+credenciales en el environment `prod`. La rama `main` del proyecto 2 ya no la usa ningún ambiente.
 
 ### Separar los ambientes (una sola vez)
 
