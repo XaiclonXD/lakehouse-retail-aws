@@ -586,7 +586,8 @@ components:
       example: "Z03"
     FormatoTienda:
       type: string
-      description: Formato de la tienda. Es un dominio cerrado en la base de origen; confirmar los valores con Didier.
+      description: Formato de la tienda (`dim_tienda.formato`), un dominio cerrado de la base de origen.
+      enum: [HIPER, SUPER, EXPRESS]
       maxLength: 10
       example: HIPER
     CodigoCanal:
