@@ -642,7 +642,7 @@ flowchart LR
     apply_dev --> aws_dev["AWS: recursos _dev / -dev"]
     apply_prod --> aws_prod["AWS: recursos _prod / -prod"]
     aws_dev --> neon_dev[("Neon proyecto 2<br/>rama dev")]
-    aws_prod --> neon_main[("Neon proyecto 2<br/>rama main")]
+    aws_prod --> neon_main[("Neon proyecto 3<br/>dw de prod")]
 ```
 
 Cada apply:
