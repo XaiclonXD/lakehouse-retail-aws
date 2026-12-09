@@ -7,3 +7,8 @@ output "api_url" {
   description = "Base URL of the dashboard API (servers.url in docs/openapi.yaml)"
   value       = module.api.api_endpoint
 }
+
+output "pipeline_alerts_topic_arn" {
+  description = "SNS topic that emails when the pipeline or a Glue job fails"
+  value       = aws_sns_topic.pipeline_alerts.arn
+}
