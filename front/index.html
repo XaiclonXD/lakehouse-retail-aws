@@ -364,8 +364,8 @@ async function pedirApi(){
   res.forEach((x,i)=>{apis[resto[i]]=x.status==="fulfilled"?x.value.datos:null});
   await pedirHoras();
 }
-// Códigos de formato del ejemplo de la API → nombre que usa el tablero. Los reales los confirma Didier.
-const FORMATO={HIPER:"Hipermercado",SUPER:"Supermercado",EXPR:"Express"};
+// Códigos de formato de dim_tienda.formato (los reales del dw) → nombre que usa el tablero
+const FORMATO={HIPER:"Hipermercado",SUPER:"Supermercado",EXPRESS:"Express"};
 function aplicarApi(c){
   if(!api) return;
   c.total=api.kpis.venta_neta/1e6;   // money() trabaja en millones de COP
