@@ -155,7 +155,8 @@ Llaves: `_sk` sustituta · NK natural.
 
 ## 5. Pendientes por verificar con datos reales
 
-- Los pagos de facturas anuladas: la suma de `agg_pagos_dia.valor` puede no coincidir con `venta_neta` de `agg_ventas_dia`. Se revisa cuando el `dw` esté cargado.
+- ~~Los pagos de facturas anuladas: la suma de `agg_pagos_dia.valor` puede no coincidir con `venta_neta` de `agg_ventas_dia`.~~ Resuelto en `to_gold`: `agg_pagos_dia` también deja por fuera los pagos de facturas anuladas. Con los datos del laboratorio, la suma de pagos es igual a la venta neta.
+- Una factura sin líneas no suma a `venta_neta` ni a `num_facturas`, porque la venta sale de las líneas (`fact_ventas`).
 
 ## 6. Trazabilidad: campo de la API → tabla del dw
 
