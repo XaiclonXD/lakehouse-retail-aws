@@ -41,6 +41,19 @@ locals {
         "spark.sql.catalog.glue_catalog.io-impl=org.apache.iceberg.aws.s3.S3FileIO",
       ])
     }
+    to_gold = {
+      "--silver_database"  = aws_glue_catalog_database.layer["silver"].name
+      "--gold_database"    = aws_glue_catalog_database.layer["gold"].name
+      "--datalake-formats" = "iceberg"
+      # Same catalog again; the star schema lands under gold/ (gold_<env>.db/<table>)
+      "--conf" = join(" --conf ", [
+        "spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        "spark.sql.catalog.glue_catalog=org.apache.iceberg.spark.SparkCatalog",
+        "spark.sql.catalog.glue_catalog.warehouse=s3://${var.lakehouse_bucket}/gold/",
+        "spark.sql.catalog.glue_catalog.catalog-impl=org.apache.iceberg.aws.glue.GlueCatalog",
+        "spark.sql.catalog.glue_catalog.io-impl=org.apache.iceberg.aws.s3.S3FileIO",
+      ])
+    }
   }
 }
 
