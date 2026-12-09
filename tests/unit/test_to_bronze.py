@@ -104,7 +104,49 @@ def test_read_unit_joins_lotes_by_column_name(tmp_path):
 
 def test_csv_options_sniffs_the_regional_export_of_lote_03():
     regional = "TIENDA;NOMBRE;VR_TOTAL\r\nBOG025;Ceiba Súper Marsella;87968,00\r\n".encode("cp1252")
-    assert mod.csv_options(regional) == {"sep": ";", "encoding": "windows-1252"}
+    # ISO-8859-1, not "windows-1252": Spark 4 (Glue 6.0) rejects that name (INVALID_PARAMETER_VALUE.CHARSET)
+    assert mod.csv_options(regional) == {"sep": ";", "encoding": "ISO-8859-1"}
     assert mod.csv_options("cod_tienda,nombre\nBOG025,Súper\n".encode("utf-8")) == {"sep": ",", "encoding": "UTF-8"}
     # a UTF-8 character cut at the end of the sample is not taken for another encoding
     assert mod.csv_options("a,b\nSú".encode("utf-8")[:-1])["encoding"] == "UTF-8"
+
+
+def test_cp1252_fixes_turn_an_iso_8859_1_read_into_the_windows_1252_text():
+    raw = "Suárez Núñez; € 3 “oferta” – Ñandú…".encode("cp1252")
+    assert raw.decode("iso-8859-1").translate(str.maketrans(mod.CP1252_FIXES)) == raw.decode("cp1252")
+    assert all(len(v) == 1 for v in mod.CP1252_FIXES.values())  # F.translate maps one character to one
+
+
+class _JavaError(Exception):
+    """Stand-in for py4j's Py4JJavaError: the useful message is on the Java exception."""
+    def __init__(self, java_text):
+        super().__init__("An error occurred while calling o123.append.\n: " + java_text)
+        self.java_exception = type("Java", (), {"toString": lambda _self: java_text})()
+
+
+def test_short_error_keeps_the_type_and_the_first_useful_line():
+    assert mod.short_error(ValueError("bad\nsecond line")) == "ValueError: bad"
+    java = _JavaError("org.apache.iceberg.exceptions.ValidationException: Cannot find field 'x'\n\tat ...")
+    assert mod.short_error(java) == "_JavaError: org.apache.iceberg.exceptions.ValidationException: Cannot find field 'x'"
+    assert len(mod.short_error(RuntimeError("x" * 1000))) == 250
+    assert mod.short_error(RuntimeError("")) == "RuntimeError: "
+
+
+def test_load_names_each_failed_table_with_its_cause(monkeypatch):
+    keys = ["landing/lotes/lote=lote_03/ingest_date=2026-12-09/CLIENTES_SEP2026.csv",
+            "landing/lotes/lote=lote_03/ingest_date=2026-12-09/VENTAS_SEP2026.csv"]
+    written = []
+
+    def fake_read(spark, root, unit):
+        if unit["table"] == "lotes_clientes_sep2026":
+            raise ValueError("header has 13 columns, table has 1")
+        return unit["table"]
+
+    monkeypatch.setattr(mod, "read_unit", fake_read)
+    monkeypatch.setattr(mod, "write", lambda spark, df, target: written.append(target))
+    with pytest.raises(RuntimeError) as err:
+        mod.load(None, keys, "s3://b", "bronze_dev", "2026-12-09", "2026-12-09")
+
+    assert str(err.value) == ("1 of 2 tables failed: lotes_clientes_sep2026 "
+                              "(ValueError: header has 13 columns, table has 1)")
+    assert written == ["glue_catalog.bronze_dev.lotes_ventas_sep2026"]  # the rest still loads
