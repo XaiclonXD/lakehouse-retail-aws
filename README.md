@@ -71,7 +71,7 @@ No hay VPC: la única puerta pública es API Gateway.
 | Step Functions: ingesta en paralelo con auditoría en DynamoDB | Listo |
 | Job `to_bronze`: carga incremental a Iceberg con reprocesamiento | Listo; falta desplegar y migrar landing (ver `docs/operacion_lotes.md`) |
 | Jobs `to_silver`, `to_gold`, `load_serving` | Declarados en Terraform; scripts pendientes |
-| API (API Gateway y Lambda) | Pendiente |
+| API (API Gateway y Lambda): los 6 endpoints de KPIs consultan el `dw` de Neon | Lista (ver `docs/neon_dw.md`) |
 | Tablero | Prototipo en `docs/mockups/` |
 | Monitoreo: dashboard de CloudWatch y métricas de los jobs | Listo (ver `docs/monitoreo.md`) |
 

@@ -53,12 +53,13 @@ resource "aws_lambda_function" "api" {
   handler          = "handler.handler"
   filename         = var.lambda_zip
   source_code_hash = filebase64sha256(var.lambda_zip)
-  timeout          = 10
+  timeout          = 15 # a suspended Neon compute takes a few seconds to wake up on the first query
   memory_size      = 256
 
   environment {
     variables = {
-      ENVIRONMENT = var.environment
+      ENVIRONMENT  = var.environment
+      DW_SECRET_ID = var.dw_secret_id # read at run time, never in the code or the environment
     }
   }
 
@@ -78,7 +79,8 @@ resource "aws_apigatewayv2_api" "http" {
     allow_methods = ["GET", "OPTIONS"]
     allow_headers = ["content-type"]
     # Browsers hide non-standard response headers from JavaScript unless they are exposed: the dashboard
-    # reads this one to show a "datos de ejemplo" notice while the API answers fixed example figures
+    # reads this one to show a "datos de ejemplo" notice. The API answers from the dw and no longer
+    # sends it; it stays exposed so a test deployment with example figures can still flag them
     expose_headers = ["x-datos-de-ejemplo"]
     max_age        = 3600
   }

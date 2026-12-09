@@ -180,6 +180,13 @@ y `-2` un cliente que no está en el catálogo. Los códigos naturales son `VARC
 
 **Campo `filtros` de cada respuesta:** devuelve los parámetros recibidos; no sale del dw.
 
+**Periodo:** se filtra con `fecha_sk BETWEEN desde AND hasta` (aaaammdd), sin unir con `dim_fecha`.
+Si falta un extremo, se usa la primera o la última fecha con ventas de `agg_ventas_dia`. No se usa
+`fact_metas` para esto, porque sus metas llegan hasta meses que todavía no tienen ventas.
+
+**Miembro desconocido:** las listas de tiendas y de territorio dejan fuera la tienda `-1`
+(DESCONOCIDO). Los totales sí la incluyen.
+
 **Códigos:** `cod_municipio` y `cod_departamento` salen de `dim_tienda` y se devuelven como texto, nunca como número.
 
 ### 6.2 GET /health

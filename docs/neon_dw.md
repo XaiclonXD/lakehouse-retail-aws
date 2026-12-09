@@ -71,3 +71,32 @@ FROM pg_stat_user_tables WHERE schemaname = 'dw' ORDER BY pg_total_relation_size
 -- debe dar la misma venta neta que gold_dev.agg_ventas_dia en Athena
 SELECT sum(venta_neta), sum(num_facturas) FROM dw.agg_ventas_dia;
 ```
+
+## Cómo lo lee la API
+
+La Lambda `api_kpis` (`src/lambdas/api_kpis/handler.py`) consulta el `dw` en cada petición:
+
+- **Credenciales.** Lee el secreto `lakehouse-retail/<env>/neon-dw-api`, cuyo nombre recibe en la
+  variable `DW_SECRET_ID`, al abrir la conexión, nunca antes. Se conecta con `api_lectura` por TLS y
+  verifica el certificado de Neon. El driver es `pg8000`, escrito en Python puro.
+- **Conexión.** La conexión se reutiliza mientras la Lambda está caliente. Si Neon la cerró, porque
+  suspende el cómputo tras unos minutos sin uso, la consulta se reintenta una vez con una conexión
+  nueva. Despertar el cómputo tarda unos segundos, y por eso la Lambda tiene 15 s de timeout.
+  Cada consulta tiene un límite de 8 s.
+- **Durante una carga.** Mientras `load_serving` reemplaza el `dw`, las consultas esperan el
+  *commit* del swap y siguen respondiendo. En el laboratorio, 549 peticiones hechas durante una
+  recarga completa respondieron todas 200, y la más lenta tardó 318 ms.
+- **Consultas.** Son parametrizadas y solo leen agregados y dimensiones (detalle en
+  [contrato_datos.md](contrato_datos.md), sección 6). Los filtros usan los códigos naturales y nunca
+  una llave sustituta. Un fallo de la base devuelve el 500 del contrato, sin detalles; el detalle
+  queda en el log de la Lambda.
+- **Host del secreto.** Conviene usar el host con `-pooler` que da Neon en *Connect*, para que
+  varias Lambdas en paralelo no agoten las conexiones.
+
+**Probar la API contra un dw real.** Los tests de integración corren contra cualquier Postgres con
+el `dw` cargado (por ejemplo, el del laboratorio cargado con `load_serving`). Verifican que todos los
+endpoints sumen el mismo total y que los filtros cuadren entre endpoints:
+```bash
+DW_TEST_URL=postgresql://api_lectura:<contraseña>@127.0.0.1:55432/dw_test pytest tests/integration
+```
+Sin `DW_TEST_URL` se saltan.
