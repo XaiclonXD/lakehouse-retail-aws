@@ -1,11 +1,15 @@
+# force_destroy: terraform destroy also empties the bucket (objects and old versions).
+# Any change that replaces a bucket will delete its data too.
 resource "aws_s3_bucket" "scripts" {
-  bucket = var.bucket_names.scripts
-  tags   = var.tags
+  bucket        = var.bucket_names.scripts
+  force_destroy = true
+  tags          = var.tags
 }
 
 resource "aws_s3_bucket" "lakehouse" {
-  bucket = var.bucket_names.lakehouse
-  tags   = var.tags
+  bucket        = var.bucket_names.lakehouse
+  force_destroy = true
+  tags          = var.tags
 }
 
 # Pin "private" in code so it can't drift from the AWS default

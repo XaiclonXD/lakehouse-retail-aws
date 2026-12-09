@@ -1,0 +1,68 @@
+name: terraform-destroy
+
+# Manual only: Actions > terraform-destroy > Run workflow.
+# Destroys every resource of ONE environment (dev or prod). The Terraform state bucket
+# (infrastructure/bootstrap) is not touched. To rebuild afterwards, push to dev / main
+# (or re-run the last terraform-apply run): the apply workflow creates everything again.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to destroy
+        type: choice
+        options: [dev, prod]
+        required: true
+      confirm:
+        description: 'Type destroy-dev or destroy-prod (must match the environment)'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write # OIDC login to AWS
+
+concurrency:
+  group: terraform-apply-${{ inputs.environment == 'prod' && 'main' || 'dev' }} # same lock as apply
+  cancel-in-progress: false
+
+jobs:
+  destroy:
+    if: inputs.confirm == format('destroy-{0}', inputs.environment)
+    runs-on: ubuntu-latest
+    # Same GitHub environment as apply, so the AWS role trusts this job the same way
+    environment: ${{ inputs.environment }}
+    env:
+      ENV: ${{ inputs.environment }}
+      TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
+      # A destroy never reads these values: they only have to pass the variable validation
+      TF_VAR_neon_jdbc_url: jdbc:postgresql://placeholder.invalid:5432/placeholder?sslmode=require
+      TF_VAR_neon_dw_jdbc_url: jdbc:postgresql://placeholder.invalid:5432/placeholder?sslmode=require
+    defaults:
+      run:
+        working-directory: infrastructure/terraform
+    steps:
+      # The code must match the state: dev is built from dev, prod from main
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.environment == 'prod' && 'main' || 'dev' }}
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::696397267454:role/lakehouse-retail-github-actions
+          aws-region: us-east-2
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.12.2
+          terraform_wrapper: false
+
+      - run: terraform init -input=false -backend-config=environments/$ENV/backend.hcl
+      # aws_lambda_function hashes the zips (filebase64sha256), so they must exist even to destroy
+      - name: Package Glue jobs and Lambdas
+        working-directory: .
+        run: bash scripts/package.sh
+
+      - name: Show what will be destroyed
+        run: terraform plan -destroy -input=false -no-color -var-file=environments/$ENV/terraform.tfvars | tail -5
+
+      - run: terraform destroy -input=false -auto-approve -var-file=environments/$ENV/terraform.tfvars

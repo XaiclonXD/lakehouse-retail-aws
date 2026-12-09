@@ -151,6 +151,9 @@ resource "aws_secretsmanager_secret" "neon_db" {
   name        = "lakehouse-retail/${var.environment}/neon-db"
   description = "Neon Postgres credentials for the ${var.environment} lakehouse"
 
+  # Delete at once on destroy; otherwise the name stays reserved and the next apply fails
+  recovery_window_in_days = 0
+
   tags = local.tags
 }
 
@@ -203,6 +206,9 @@ resource "aws_secretsmanager_secret" "neon_dw" {
   name        = "lakehouse-retail/${var.environment}/neon-dw"
   description = "Neon dw (project 2) credentials for the ${var.environment} lakehouse; owner role, used by load_serving"
 
+  # Delete at once on destroy; otherwise the name stays reserved and the next apply fails
+  recovery_window_in_days = 0
+
   tags = local.tags
 }
 
@@ -230,6 +236,9 @@ resource "aws_glue_connection" "neon_dw" {
 resource "aws_secretsmanager_secret" "gcp_service_account" {
   name        = "lakehouse-retail/${var.environment}/gcp-service-account"
   description = "Google Cloud service account key for the ${var.environment} lakehouse"
+
+  # Same as neon_db
+  recovery_window_in_days = 0
 
   tags = local.tags
 }
