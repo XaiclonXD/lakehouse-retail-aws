@@ -5,6 +5,7 @@ El esquema `dw` vive en un proyecto de Neon aparte del OLTP (proyecto 1). Lo lle
 dimensiones, `fact_metas` y los agregados de [contrato_datos.md](contrato_datos.md).
 `fact_ventas` y `fact_pagos` se quedan en gold y se consultan con Athena, porque no caben en Neon.
 En qué se aparta del modelo estrella del PDF, y por qué: [contrato_datos.md § 1.1](contrato_datos.md#11-diferencias-con-el-modelo-estrella-del-pdf).
+Prod usa la rama `main` del proyecto y dev usa la rama `dev`: ver [Dev y prod](#dev-y-prod).
 
 ## Puesta en marcha (una sola vez por ambiente)
 
@@ -36,6 +37,83 @@ En qué se aparta del modelo estrella del PDF, y por qué: [contrato_datos.md §
    `lakehouse-retail/<env>/neon-dw-api`, y solo el rol de la Lambda `api_kpis` puede leerlas.
 4. **Correr la carga**: iniciar el pipeline con `{"desde": "serving"}` (o completo, con `{}`).
 
+## Dev y prod
+
+Los dos ambientes usan el mismo proyecto 2, en ramas distintas de Neon. Cada rama tiene su propio
+cómputo, su propio host y sus propias contraseñas, así que una carga de dev nunca toca prod:
+
+```mermaid
+flowchart LR
+    subgraph neon["Neon, proyecto 2"]
+        main[("rama main<br/>dw de prod")]
+        dev[("rama dev<br/>dw de dev")]
+        main -. "se creó a partir de" .-> dev
+    end
+    gh_dev["GitHub environment dev<br/>NEON_DW_CREDENTIALS<br/>NEON_DW_API_CREDENTIALS"] --> sm_dev["Secrets Manager<br/>lakehouse-retail/dev/neon-dw*"]
+    gh_prod["GitHub environment prod<br/>NEON_DW_CREDENTIALS<br/>NEON_DW_API_CREDENTIALS"] --> sm_prod["Secrets Manager<br/>lakehouse-retail/prod/neon-dw*"]
+    sm_dev --> ls_dev["load_serving_dev<br/>api_kpis dev"] --> dev
+    sm_prod --> ls_prod["load_serving_prod<br/>api_kpis prod"] --> main
+```
+
+Una rama de Neon comparte el almacenamiento con la rama de la que nace y solo guarda lo que cambia.
+Pero cada carga reescribe el `dw` completo, así que con el tiempo cada rama ocupa su propio `dw`. Hay
+que revisar el uso del proyecto (*Neon → Settings → Usage*) después de la primera carga de cada
+ambiente. Si pasa del límite del plan, dev puede ir a un proyecto de Neon aparte, con los mismos pasos.
+
+### Separar los ambientes (una sola vez)
+
+Se hace cuando el pipeline no está corriendo. Entre el paso 2 y el despliegue del paso 3, dev no
+puede cargar ni responder la API, porque Neon ya tiene las contraseñas nuevas y AWS todavía las viejas.
+
+1. **Crear la rama de dev.** En Neon, entra al proyecto 2 → *Branches* → *New branch*:
+   - Nombre: `dev`. Rama padre: `main`. Opción *Current point in time*.
+   - Deja que cree su cómputo (*compute*). La rama nace con una copia del `dw` y de los roles
+     `neondb_owner` y `api_lectura`, con las mismas contraseñas de `main`.
+2. **Dar contraseñas propias a cada rama.** Con esto, la contraseña de antes deja de servir en las
+   dos ramas. Corre el script dos veces, una por ambiente:
+   ```bash
+   python3 scripts/rotar_credenciales_dw.py --env dev    # host de la rama dev
+   python3 scripts/rotar_credenciales_dw.py --env prod   # host de la rama main
+   ```
+   - Cada vez, el script pide el host directo. Cópialo de *Connect*, con la rama correcta elegida
+     arriba en ese diálogo y la opción *Connection pooling* apagada.
+   - El SQL que genera se ejecuta en el *SQL Editor* **de esa misma rama** (selector de rama arriba
+     a la izquierda). Un `ALTER ROLE` en una rama no cambia la otra.
+3. **Desplegar.** El PR que sube `secret_string_wo_version` de `neon_dw` (`main.tf`) y `neon_dw_api`
+   (`api.tf`) se mergea **después** del paso 2:
+   - Al mergear a `dev`, el apply de dev guarda las credenciales de la rama dev.
+   - Al mergear `dev` a `main`, el apply de prod guarda las de la rama main.
+4. **Limpiar el dw de prod**, después del deploy de dev para que ninguna carga de dev vuelva a
+   escribir ahí. En el *SQL Editor* de la rama **main**, base `neondb`:
+   ```sql
+   -- 4a. Qué hay hoy (tablas y vistas fuera de los esquemas del sistema)
+   SELECT n.nspname AS esquema, c.relname AS objeto,
+          CASE c.relkind WHEN 'r' THEN 'tabla' WHEN 'v' THEN 'vista' WHEN 'm' THEN 'vista materializada'
+                         WHEN 'p' THEN 'tabla particionada' END AS tipo,
+          pg_size_pretty(pg_total_relation_size(c.oid)) AS tamano
+   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+   WHERE c.relkind IN ('r', 'v', 'm', 'p')
+     AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+   ORDER BY 1, 2;
+   ```
+   Lo normal es ver solo el esquema `dw`, y `dw_carga` si una carga quedó a medias. Si aparece algo en
+   `public` u otro esquema, hay que revisarlo antes de seguir: el paso siguiente no lo borra.
+   ```sql
+   -- 4b. Borrar los datos que dejaron las cargas de dev. Los roles y sus permisos se quedan.
+   BEGIN;
+   DROP SCHEMA IF EXISTS dw_carga CASCADE;
+   DROP SCHEMA IF EXISTS dw CASCADE;
+   COMMIT;
+   ```
+   ```sql
+   -- 4c. Comprobar: no debe devolver filas
+   SELECT nspname FROM pg_namespace WHERE nspname IN ('dw', 'dw_carga');
+   ```
+   Desde aquí hasta la primera carga de prod, la API de prod responde 500, porque no existe el `dw`.
+5. **Primera carga de prod.** En Step Functions → `lakehouse-pipeline-prod` → *Start execution*, con
+   `{}`. Al terminar, el `dw` de la rama main tiene solo datos cargados por prod. Revísalo con las
+   consultas de [Revisar una carga](#revisar-una-carga).
+
 ## Cambiar las contraseñas
 
 Por ejemplo, si una contraseña quedó expuesta o antes de la sustentación. Se cambian las dos a la
@@ -45,9 +123,10 @@ vez con un script, sin que pasen por la pantalla ni por el portapapeles:
 python3 scripts/rotar_credenciales_dw.py --env dev
 ```
 
-1. El script pide el host del proyecto 2 y deja en un archivo temporal el SQL que cambia las
-   contraseñas de `neondb_owner` y `api_lectura`.
-2. Ese SQL se pega y se ejecuta en el SQL Editor de Neon.
+1. El script pide el host del proyecto 2, el de la rama del ambiente (`dev` o `main` para
+   `--env prod`). Deja en un archivo temporal el SQL que cambia las contraseñas de `neondb_owner` y
+   `api_lectura`.
+2. Ese SQL se pega y se ejecuta en el SQL Editor de Neon, con esa misma rama seleccionada.
 3. El script prueba los dos roles (si hay Docker) y guarda `NEON_DW_CREDENTIALS` y
    `NEON_DW_API_CREDENTIALS` en el environment de GitHub. La API queda con el host `-pooler`.
 4. Después hay que **subir `secret_string_wo_version`** de `neon_dw` (`main.tf`) y de `neon_dw_api`
