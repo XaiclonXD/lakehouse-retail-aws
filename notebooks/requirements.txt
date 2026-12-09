@@ -1,0 +1,4 @@
+# Misma base que Glue (Spark 3.5); Iceberg llega como paquete de Spark al crear la sesión (lab.py)
+pyspark==3.5.4
+jupyterlab
+pandas

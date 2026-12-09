@@ -12,7 +12,8 @@ this layout (the old undated paths), .xlsx originals and _SUCCESS markers are ig
 
 Each folder or file is read on its own and the results are joined by column name, so two lotes
 with their columns in a different order do not mix by position. CSV and JSON columns stay text:
-silver types them.
+silver types them. The separator and encoding of each CSV are sniffed from its first bytes (lote_03
+uses ';' and Windows-1252).
 
 Each bronze table is partitioned by _fecha_ingesta and written with overwritePartitions: a run
 replaces only the days it read, so a retry or a reprocess never duplicates rows. A column that
@@ -27,6 +28,7 @@ Job arguments: --lakehouse_bucket  --bronze_database
   [--reprocesar_desde X]   load every day from X to D instead of only D.
 The Iceberg catalog (glue_catalog) is configured by --datalake-formats and --conf in Terraform.
 """
+import codecs
 import logging
 import re
 import sys
@@ -108,13 +110,30 @@ def landing_keys(s3, bucket):
             yield obj["Key"]
 
 
+def csv_options(head):
+    """{sep, encoding} of a CSV from its first bytes.
+
+    lote_03 is a "regional" export: ';' between fields and Windows-1252 text. Read as UTF-8 with
+    ',' it would land as one column with broken accents (Súper -> S�per)."""
+    try:
+        codecs.getincrementaldecoder("utf-8")().decode(head)  # not final: a character cut at the end is fine
+        encoding = "UTF-8"
+    except UnicodeDecodeError:
+        encoding = "windows-1252"
+    header = head.split(b"\n", 1)[0]
+    return {"sep": ";" if header.count(b";") > header.count(b",") else ",", "encoding": encoding}
+
+
 def read_unit(spark, root, unit):
     """One landing folder or file as a DataFrame with clean column names plus the control columns."""
     from pyspark.sql import functions as F
 
     path = f"{root}/{unit['path']}"
     if unit["fmt"] == "csv":
-        df = spark.read.option("header", True).csv(path)  # no inferSchema: every column stays text
+        head = spark.read.format("binaryFile").load(path).select("content").first()[0][:65536]
+        options = csv_options(bytes(head))
+        # no inferSchema: every column stays text
+        df = spark.read.option("header", True).options(**options).csv(path)
     elif unit["fmt"] == "json":
         df = spark.read.option("primitivesAsString", True).json(path)
     else:
@@ -145,11 +164,14 @@ def write(spark, df, target):
            .tableProperty("write.spark.accept-any-schema", "true").create())
 
 
-def load(spark, s3, bucket, bronze_db, desde, hasta):
-    """Loads every table landed from desde to hasta into glue_catalog.<bronze_db>. Returns the tables loaded."""
+def load(spark, keys, root, bronze_db, desde, hasta):
+    """Loads every table landed from desde to hasta into glue_catalog.<bronze_db>. Returns the tables loaded.
+
+    keys are the landing keys (landing/...) and root where they live (s3://<bucket>), so the same
+    code runs on a local copy of landing (notebooks/)."""
     if desde > hasta:
         raise ValueError(f"reprocesar_desde {desde} is after ingest_date {hasta}")
-    tables, pending = plan(landing_keys(s3, bucket), desde, hasta)
+    tables, pending = plan(keys, desde, hasta)
     if pending:  # raising lets Step Functions retry once the conversion is done
         raise RuntimeError(f".xlsx not converted to CSV yet: {', '.join(pending)}")
     if not tables:
@@ -160,7 +182,7 @@ def load(spark, s3, bucket, bronze_db, desde, hasta):
     for table, units in sorted(tables.items()):
         target = f"glue_catalog.{bronze_db}.{table}"
         try:
-            frames = [read_unit(spark, f"s3://{bucket}", u) for u in units]
+            frames = [read_unit(spark, root, u) for u in units]
             df = reduce(lambda a, b: a.unionByName(b, allowMissingColumns=True), frames)
             write(spark, df, target)
             logger.info("loaded %d landing paths -> %s", len(units), target)
@@ -191,7 +213,8 @@ def main():
     desde = iso_day(optional("reprocesar_desde") or hasta)
 
     spark = GlueContext(SparkContext.getOrCreate()).spark_session
-    load(spark, boto3.client("s3"), args["lakehouse_bucket"], args["bronze_database"], desde, hasta)
+    bucket = args["lakehouse_bucket"]
+    load(spark, landing_keys(boto3.client("s3"), bucket), f"s3://{bucket}", args["bronze_database"], desde, hasta)
 
 
 if __name__ == "__main__":
