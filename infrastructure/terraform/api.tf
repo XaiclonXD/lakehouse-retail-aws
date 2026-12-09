@@ -23,7 +23,7 @@ resource "aws_secretsmanager_secret_version" "neon_dw_api" {
   secret_id = aws_secretsmanager_secret.neon_dw_api.id
   # "{}" until NEON_DW_API_CREDENTIALS is set (PR plans have no secrets)
   secret_string_wo         = coalesce(var.neon_dw_api_credentials, "{}")
-  secret_string_wo_version = 1 # bump to push a changed NEON_DW_API_CREDENTIALS
+  secret_string_wo_version = 2 # bump to push a changed NEON_DW_API_CREDENTIALS
 }
 
 data "aws_iam_policy_document" "api_dw_secret" {
