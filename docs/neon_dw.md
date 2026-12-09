@@ -36,6 +36,27 @@ En qué se aparta del modelo estrella del PDF, y por qué: [contrato_datos.md §
    `lakehouse-retail/<env>/neon-dw-api`, y solo el rol de la Lambda `api_kpis` puede leerlas.
 4. **Correr la carga**: iniciar el pipeline con `{"desde": "serving"}` (o completo, con `{}`).
 
+## Cambiar las contraseñas
+
+Por ejemplo, si una contraseña quedó expuesta o antes de la sustentación. Se cambian las dos a la
+vez con un script, sin que pasen por la pantalla ni por el portapapeles:
+
+```bash
+python3 scripts/rotar_credenciales_dw.py --env dev
+```
+
+1. El script pide el host del proyecto 2 y deja en un archivo temporal el SQL que cambia las
+   contraseñas de `neondb_owner` y `api_lectura`.
+2. Ese SQL se pega y se ejecuta en el SQL Editor de Neon.
+3. El script prueba los dos roles (si hay Docker) y guarda `NEON_DW_CREDENTIALS` y
+   `NEON_DW_API_CREDENTIALS` en el environment de GitHub. La API queda con el host `-pooler`.
+4. Después hay que **subir `secret_string_wo_version`** de `neon_dw` (`main.tf`) y de `neon_dw_api`
+   (`api.tf`) y desplegar. Sin ese cambio, el apply no vuelve a enviar los valores a Secrets Manager,
+   y Glue y la API siguen con la contraseña anterior, que ya no sirve.
+
+Entre el paso 2 y el despliegue, `load_serving` y la API fallan, así que conviene hacerlo cuando no
+corra el pipeline.
+
 ## Cómo carga
 
 1. Crea el esquema `dw_carga` desde cero con las tablas del contrato y sus tipos (`SMALLINT`,
