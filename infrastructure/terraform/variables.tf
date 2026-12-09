@@ -36,6 +36,48 @@ variable "neon_jdbc_url" {
   }
 }
 
+# Neon project 2 (the dw that load_serving fills and the API reads). Same shape and handling as the
+# project 1 variables above, from the GitHub environment secret NEON_DW_CREDENTIALS.
+variable "neon_dw_credentials" {
+  description = "Neon dw (project 2) credentials JSON: {\"host\",\"port\",\"dbname\",\"username\",\"password\"}"
+  type        = string
+  default     = null # PR plans run without it
+  sensitive   = true
+  ephemeral   = true
+
+  validation {
+    # "" is an unset GitHub secret: the secret then holds "{}" (coalesce) until NEON_DW_CREDENTIALS exists
+    condition     = var.neon_dw_credentials == null || var.neon_dw_credentials == "" || can(jsondecode(var.neon_dw_credentials))
+    error_message = "neon_dw_credentials must be valid JSON (is the NEON_DW_CREDENTIALS secret set?)."
+  }
+}
+
+variable "neon_dw_jdbc_url" {
+  description = "jdbc:postgresql://<host>:<port>/<dbname>?sslmode=require of the dw (project 2)"
+  type        = string
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^jdbc:postgresql://[^:/]+:[0-9]+/[^?/]+\\?sslmode=require$", var.neon_dw_jdbc_url))
+    error_message = "neon_dw_jdbc_url must be jdbc:postgresql://<host>:<port>/<dbname>?sslmode=require (does the Neon dw secret have host, port and dbname?)."
+  }
+}
+
+# Read-only role api_lectura of the dw (docs/neon_dw.md), for the api_kpis Lambda. From the GitHub
+# environment secret NEON_DW_API_CREDENTIALS; same JSON shape as the other Neon secrets.
+variable "neon_dw_api_credentials" {
+  description = "Neon dw read-only credentials JSON: {\"host\",\"port\",\"dbname\",\"username\",\"password\"}"
+  type        = string
+  default     = null # PR plans run without it
+  sensitive   = true
+  ephemeral   = true
+
+  validation {
+    condition     = var.neon_dw_api_credentials == null || var.neon_dw_api_credentials == "" || can(jsondecode(var.neon_dw_api_credentials))
+    error_message = "neon_dw_api_credentials must be valid JSON (is the NEON_DW_API_CREDENTIALS secret set?)."
+  }
+}
+
 # Set only in CI apply, from the GitHub environment secret GCP_SERVICE_ACCOUNT_KEY (key file JSON).
 variable "gcp_service_account_key" {
   description = "Google Cloud service account key file (JSON)"

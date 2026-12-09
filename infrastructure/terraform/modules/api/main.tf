@@ -6,8 +6,8 @@
 #   - CORS limited to the dashboard origins (never "*").
 #   - Throttling on the stage, so a public endpoint cannot be flooded.
 #   - The Lambda can only be invoked by this API (aws_lambda_permission scoped to its ARN).
-#   - Its own role with logs only; read access to the Neon dw read-only secret is added when
-#     the dw exists (docs/neon_dw.md). No VPC.
+#   - Its own role with logs only, plus read access to the Neon dw read-only secret
+#     (lakehouse-retail/<env>/neon-dw-api, granted in api.tf; docs/neon_dw.md). No VPC.
 # Contract: docs/openapi.yaml.
 
 locals {

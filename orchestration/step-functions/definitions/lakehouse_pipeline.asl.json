@@ -1,5 +1,5 @@
 {
-  "Comment": "Ingest: Drive Lambda + Neon Glue job in parallel, then the to_bronze Glue job, all three with the execution's start date as ingest_date so landing and bronze agree on the day, then to_silver, which rebuilds silver from all of bronze, and to_gold, which rebuilds the star schema from silver. The input desde (bronze | silver | gold) starts the run at that step, and reprocesar_desde makes to_bronze reload every landing day from that date. Every run and task is recorded in the pipeline state table (PIPELINE_RUN / TASK_RUN items).",
+  "Comment": "Ingest: Drive Lambda + Neon Glue job in parallel, then the to_bronze Glue job, all three with the execution's start date as ingest_date so landing and bronze agree on the day, then to_silver, which rebuilds silver from all of bronze, to_gold, which rebuilds the star schema from silver, and load_serving, which replaces the Neon dw with gold's dimensions and aggregates. The input desde (bronze | silver | gold | serving) starts the run at that step, and reprocesar_desde makes to_bronze reload every landing day from that date. Every run and task is recorded in the pipeline state table (PIPELINE_RUN / TASK_RUN items).",
   "QueryLanguage": "JSONata",
   "StartAt": "RecordRunStarted",
   "States": {
@@ -51,14 +51,14 @@
     },
     "ElegirInicio": {
       "Type": "Choice",
-      "Comment": "Input desde: ingesta (default) | bronze | silver | gold. Starting later skips the steps before; each one rebuilds from the layer that is already there.",
+      "Comment": "Input desde: ingesta (default) | bronze | silver | gold | serving. Starting later skips the steps before; each one rebuilds from the layer that is already there.",
       "Choices": [
         {
-          "Condition": "{% $exists($states.context.Execution.Input.desde) and $not($states.context.Execution.Input.desde in ['ingesta', 'bronze', 'silver', 'gold']) %}",
+          "Condition": "{% $exists($states.context.Execution.Input.desde) and $not($states.context.Execution.Input.desde in ['ingesta', 'bronze', 'silver', 'gold', 'serving']) %}",
           "Assign": {
             "run_error": {
               "Error": "EntradaInvalida",
-              "Cause": "{% 'desde debe ser ingesta, bronze, silver o gold; llegó: ' & $string($states.context.Execution.Input.desde) %}"
+              "Cause": "{% 'desde debe ser ingesta, bronze, silver, gold o serving; llegó: ' & $string($states.context.Execution.Input.desde) %}"
             }
           },
           "Next": "RecordRunFailed"
@@ -74,6 +74,10 @@
         {
           "Condition": "{% $states.context.Execution.Input.desde = 'gold' %}",
           "Next": "ToGold"
+        },
+        {
+          "Condition": "{% $states.context.Execution.Input.desde = 'serving' %}",
+          "Next": "LoadServing"
         }
       ],
       "Default": "Ingest"
@@ -426,6 +430,35 @@
       "Resource": "arn:aws:states:::glue:startJobRun.sync",
       "Arguments": {
         "JobName": "to_gold_${environment}"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "States.TaskFailed"
+          ],
+          "IntervalSeconds": 60,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "RecordRunFailed",
+          "Assign": {
+            "run_error": "{% $states.errorOutput %}"
+          }
+        }
+      ],
+      "Next": "LoadServing"
+    },
+    "LoadServing": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Arguments": {
+        "JobName": "load_serving_${environment}"
       },
       "Retry": [
         {

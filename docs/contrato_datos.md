@@ -20,16 +20,22 @@ el acuerdo entre quien construye gold/dw (Didier) y quien construye la API.
 | agg_pagos_dia | Agregado | fecha × tienda × medio de pago | /kpis/canales-pagos (por definir) |
 | fact_metas | Hecho | tienda × mes | /kpis/ventas, /kpis/tiendas (por definir) |
 | agg_ventas_marca | Agregado | fecha × tienda × canal × marca | /kpis/productos |
+| dim_producto | Dimensión | producto | (ninguno por ahora; en dw porque el PDF pide todas las dimensiones) |
+| dim_cliente | Dimensión | cliente, solo con el hash del documento | (ninguno por ahora) |
 
 ## 2. Dimensiones (SCD tipo 1: se sobrescriben)
 
-Llaves: `_sk` sustituta · NK natural.
+Llaves: `_sk` sustituta · NK natural. Cada dimensión tiene una fila `-1` (DESCONOCIDO) para los
+hechos cuya llave natural falta o no está en la dimensión; en `dim_cliente`, `-1` es consumidor final
+y `-2` un cliente que no está en el catálogo. Los códigos naturales son `VARCHAR(20)` para que quepa
+`DESCONOCIDO`. Las columnas y llaves de cada tabla en `dw` están en `DW` de
+`src/jobs/load_serving/load_serving.py` ([neon_dw.md](neon_dw.md)).
 
 ### dim_tienda · grano: una tienda
 | Columna | Tipo | Nulo | Llave | Nota |
 |---|---|---|---|---|
 | tienda_sk | INTEGER | NO | PK | |
-| cod_tienda | VARCHAR(10) | NO | NK | |
+| cod_tienda | VARCHAR(20) | NO | NK | |
 | nombre | VARCHAR | NO | | |
 | formato | VARCHAR | NO | | dominio cerrado; es el filtro `formato_tienda` |
 | estado | VARCHAR | NO | | un carácter; significado por confirmar |
@@ -70,7 +76,7 @@ Llaves: `_sk` sustituta · NK natural.
 | nombre_dia | VARCHAR | NO | | |
 | es_fin_semana | BOOLEAN | NO | | |
 | es_festivo | BOOLEAN | NO | | filtro `tipo_dia` de /kpis/horas-pico |
-| nombre_festivo | VARCHAR(60) | SÍ | | |
+| nombre_festivo | VARCHAR(120) | SÍ | | dos festivos el mismo día van juntos: `A / B` |
 
 ### dim_hora · grano: una hora del día
 | Columna | Tipo | Nulo | Llave | Nota |
@@ -83,7 +89,7 @@ Llaves: `_sk` sustituta · NK natural.
 | Columna | Tipo | Nulo | Llave | Nota |
 |---|---|---|---|---|
 | canal_sk | SMALLINT | NO | PK | |
-| cod_canal | VARCHAR | NO | NK | el filtro `canal` usa este código |
+| cod_canal | VARCHAR(20) | NO | NK | el filtro `canal` usa este código |
 | nombre | VARCHAR | NO | | |
 | es_digital | BOOLEAN | NO | | |
 
@@ -91,7 +97,7 @@ Llaves: `_sk` sustituta · NK natural.
 | Columna | Tipo | Nulo | Llave | Nota |
 |---|---|---|---|---|
 | medio_pago_sk | SMALLINT | NO | PK | |
-| cod_medio_pago | VARCHAR | NO | NK | |
+| cod_medio_pago | VARCHAR(20) | NO | NK | |
 | nombre | VARCHAR | NO | | |
 | tipo | VARCHAR(12) | NO | | |
 

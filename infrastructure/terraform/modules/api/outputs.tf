@@ -9,6 +9,6 @@ output "lambda_function_name" {
 }
 
 output "lambda_role_name" {
-  description = "Role of the api_kpis Lambda (to grant it the Neon dw read-only secret later)"
+  description = "Role of the api_kpis Lambda (api.tf grants it the Neon dw read-only secret)"
   value       = aws_iam_role.api.name
 }
